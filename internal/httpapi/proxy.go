@@ -161,14 +161,23 @@ func (h *proxyHandler) websocket(w http.ResponseWriter, r *http.Request) {
 // HTTPProxy, which handles 404 (not found), 503 (not running), and 502
 // (upstream error) responses.
 func (h *proxyHandler) proxy(w http.ResponseWriter, r *http.Request) {
+	instanceKey := r.PathValue("key")
 	// Autologin handling occurs before forwarding.
 	if query := r.URL.Query(); query.Has("autologin") {
-		h.handleAutologin(w, r, r.PathValue("key"), query.Get("autologin"))
+		h.handleAutologin(w, r, instanceKey, query.Get("autologin"))
 		return
 	}
 	if h.httpProxy == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "Proxy not available", "success": false})
 		return
+	}
+	// Sliding session refresh: extend the magic admin cookie before it
+	// expires so active embedded GOWA admin tabs stay signed in.
+	now := time.Now()
+	if h.magicAuth != nil && h.magicAuth.ShouldRefreshCookie(r.Header.Get("Cookie"), instanceKey, now) {
+		requestURL := requestScheme(r) + "://" + r.Host + r.URL.RequestURI()
+		refreshedToken, _ := h.magicAuth.CreateCookieToken(instanceKey, now)
+		w.Header().Add("Set-Cookie", h.magicAuth.CreateCookie(instanceKey, refreshedToken, requestURL, 0))
 	}
 	h.httpProxy.ServeHTTP(w, r)
 }
@@ -196,7 +205,8 @@ func (h *proxyHandler) handleAutologin(w http.ResponseWriter, r *http.Request, i
 
 	// No magic auth service wired → treat as invalid (no cookie to
 	// set/clear).
-	if h.magicAuth == nil || !h.magicAuth.ValidateToken(token, instanceKey, time.Now()) {
+	now := time.Now()
+	if h.magicAuth == nil || !h.magicAuth.ValidateToken(token, instanceKey, now) {
 		if h.magicAuth != nil {
 			w.Header().Set("Set-Cookie", h.magicAuth.ClearCookie(instanceKey, requestURL))
 		}
@@ -206,8 +216,9 @@ func (h *proxyHandler) handleAutologin(w http.ResponseWriter, r *http.Request, i
 		return
 	}
 
+	cookieToken, _ := h.magicAuth.CreateCookieToken(instanceKey, now)
 	w.Header().Set("Location", redirectURL)
-	w.Header().Set("Set-Cookie", h.magicAuth.CreateCookie(instanceKey, token, requestURL, 0))
+	w.Header().Set("Set-Cookie", h.magicAuth.CreateCookie(instanceKey, cookieToken, requestURL, 0))
 	w.WriteHeader(http.StatusFound)
 }
 

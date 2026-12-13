@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	tokenTTLSeconds  = 60
-	cookieTTLSeconds = 15 * 60
-	cookiePrefix     = "gowa_admin_auth_"
+	tokenTTLSeconds               = 60
+	cookieTTLSeconds              = 60 * 60
+	cookieRefreshThresholdSeconds = cookieTTLSeconds / 2
+	cookiePrefix                  = "gowa_admin_auth_"
 )
 
 // magicPayload is the JSON payload encoded inside a magic admin token.
@@ -81,7 +82,18 @@ func safeEqual(a, b string) bool {
 // key. The token expires tokenTTLSeconds after now. The returned
 // expiresAt is the absolute expiry instant.
 func (s *MagicAuthService) CreateToken(instanceKey string, now time.Time) (token string, expiresAt time.Time) {
-	expiresAt = now.Add(tokenTTLSeconds * time.Second)
+	return s.createTokenWithTTL(instanceKey, now, tokenTTLSeconds*time.Second)
+}
+
+// CreateCookieToken builds a signed magic admin session token intended to
+// be stored in the browser cookie after autologin. It expires
+// cookieTTLSeconds after now.
+func (s *MagicAuthService) CreateCookieToken(instanceKey string, now time.Time) (token string, expiresAt time.Time) {
+	return s.createTokenWithTTL(instanceKey, now, cookieTTLSeconds*time.Second)
+}
+
+func (s *MagicAuthService) createTokenWithTTL(instanceKey string, now time.Time, ttl time.Duration) (token string, expiresAt time.Time) {
+	expiresAt = now.Add(ttl)
 	payload := magicPayload{
 		InstanceKey: instanceKey,
 		Exp:         expiresAt.UnixMilli(),
@@ -100,28 +112,36 @@ func (s *MagicAuthService) CreateToken(instanceKey string, now time.Time) (token
 // valid (constant-time comparison), the payload decodes, the instance
 // key matches, and the token has not expired (exp > now, strict).
 func (s *MagicAuthService) ValidateToken(token, instanceKey string, now time.Time) bool {
+	_, ok := s.parseValidToken(token, instanceKey, now)
+	return ok
+}
+
+func (s *MagicAuthService) parseValidToken(token, instanceKey string, now time.Time) (magicPayload, bool) {
 	if token == "" {
-		return false
+		return magicPayload{}, false
 	}
 	// Match Bun's token.split('.') destructuring: take the first two
 	// parts and ignore any trailing parts.
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return false
+		return magicPayload{}, false
 	}
 	encodedPayload, signature := parts[0], parts[1]
 	if !safeEqual(signature, s.sign(encodedPayload)) {
-		return false
+		return magicPayload{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(encodedPayload)
 	if err != nil {
-		return false
+		return magicPayload{}, false
 	}
 	var payload magicPayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return false
+		return magicPayload{}, false
 	}
-	return payload.InstanceKey == instanceKey && payload.Exp > now.UnixMilli()
+	if payload.InstanceKey != instanceKey || payload.Exp <= now.UnixMilli() {
+		return magicPayload{}, false
+	}
+	return payload, true
 }
 
 // CreateCookie builds a Set-Cookie header value that persists the given
@@ -160,6 +180,20 @@ func (s *MagicAuthService) ClearCookie(instanceKey, requestURL string) string {
 func (s *MagicAuthService) HasValidCookie(cookieHeader, instanceKey string, now time.Time) bool {
 	cookies := parseCookies(cookieHeader)
 	return s.ValidateToken(cookies[s.CookieName(instanceKey)], instanceKey, now)
+}
+
+// ShouldRefreshCookie reports whether the request carries a valid magic
+// admin cookie whose remaining lifetime is at or below half of
+// cookieTTLSeconds, indicating the proxy should issue a fresh sliding
+// session cookie on the response.
+func (s *MagicAuthService) ShouldRefreshCookie(cookieHeader, instanceKey string, now time.Time) bool {
+	cookies := parseCookies(cookieHeader)
+	payload, ok := s.parseValidToken(cookies[s.CookieName(instanceKey)], instanceKey, now)
+	if !ok {
+		return false
+	}
+	remainingMs := payload.Exp - now.UnixMilli()
+	return remainingMs <= int64(cookieRefreshThresholdSeconds)*1000
 }
 
 // parseCookies parses a Cookie request header into a map. It splits on

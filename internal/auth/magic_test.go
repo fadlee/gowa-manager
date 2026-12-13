@@ -264,8 +264,8 @@ func TestMagic_CreateCookieMaxAge(t *testing.T) {
 	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	token, _ := svc.CreateToken("inst1", now)
 	cookie := svc.CreateCookie("inst1", token, "http://localhost/app/inst1/", cookieTTLSeconds)
-	if !strings.Contains(cookie, "Max-Age=900") {
-		t.Fatalf("expected Max-Age=900, got %q", cookie)
+	if !strings.Contains(cookie, "Max-Age=3600") {
+		t.Fatalf("expected Max-Age=3600, got %q", cookie)
 	}
 }
 
@@ -275,8 +275,44 @@ func TestMagic_CreateCookieDefaultMaxAge(t *testing.T) {
 	token, _ := svc.CreateToken("inst1", now)
 	// maxAgeSeconds <= 0 should default to cookieTTLSeconds.
 	cookie := svc.CreateCookie("inst1", token, "http://localhost/app/inst1/", 0)
-	if !strings.Contains(cookie, "Max-Age=900") {
-		t.Fatalf("expected default Max-Age=900, got %q", cookie)
+	if !strings.Contains(cookie, "Max-Age=3600") {
+		t.Fatalf("expected default Max-Age=3600, got %q", cookie)
+	}
+}
+
+func TestMagic_CreateCookieTokenExpiry(t *testing.T) {
+	svc := newTestService("test-secret")
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	token, expiresAt := svc.CreateCookieToken("inst1", now)
+	expected := now.Add(cookieTTLSeconds * time.Second)
+	if !expiresAt.Equal(expected) {
+		t.Fatalf("expiresAt = %v, want %v", expiresAt, expected)
+	}
+	if !svc.ValidateToken(token, "inst1", now.Add(59*time.Minute)) {
+		t.Fatal("expected cookie token to remain valid after 59 minutes")
+	}
+	if svc.ValidateToken(token, "inst1", expected.Add(time.Second)) {
+		t.Fatal("expected cookie token to expire after cookieTTLSeconds")
+	}
+}
+
+func TestMagic_ShouldRefreshCookie(t *testing.T) {
+	svc := newTestService("test-secret")
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	token, expiresAt := svc.CreateCookieToken("inst1", now)
+	header := svc.CookieName("inst1") + "=" + token
+
+	if svc.ShouldRefreshCookie("", "inst1", now) {
+		t.Fatal("missing cookie should not refresh")
+	}
+	if svc.ShouldRefreshCookie(header, "inst1", now.Add(10*time.Minute)) {
+		t.Fatal("fresh cookie (>30m remaining) should not refresh")
+	}
+	if !svc.ShouldRefreshCookie(header, "inst1", now.Add(31*time.Minute)) {
+		t.Fatal("cookie with <=30m remaining should refresh")
+	}
+	if svc.ShouldRefreshCookie(header, "inst1", expiresAt.Add(time.Second)) {
+		t.Fatal("expired cookie should not refresh")
 	}
 }
 

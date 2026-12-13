@@ -471,6 +471,50 @@ func TestProxyRoutes_AutologinValidToken(t *testing.T) {
 	if !strings.HasPrefix(cookie, "gowa_admin_auth_mykey=") {
 		t.Fatalf("Set-Cookie = %q, want gowa_admin_auth_mykey=...", cookie)
 	}
+	// The issued session cookie must outlive the 60-second autologin link token.
+	cookiePair := strings.Split(cookie, ";")[0]
+	if !deps.MagicAuth.HasValidCookie(cookiePair, "mykey", time.Now().Add(5*time.Minute)) {
+		t.Fatal("expected autologin session cookie to remain valid 5 minutes later")
+	}
+}
+
+func TestProxyRoutes_SlidingCookieRefresh(t *testing.T) {
+	upstream := newUpstreamServer(t)
+	port := upstreamPort(t, upstream)
+	inst := runningInstance("mykey", port)
+	deps := proxyRouteDeps(t, upstream, inst)
+	srv := newProxyRouteServer(t, deps)
+
+	// A fresh 1-hour cookie should NOT trigger a redundant Set-Cookie.
+	freshToken, _ := deps.MagicAuth.CreateCookieToken("mykey", time.Now())
+	reqFresh, _ := http.NewRequest(http.MethodGet, srv.URL+"/app/mykey/", nil)
+	reqFresh.Header.Set("Cookie", deps.MagicAuth.CookieName("mykey")+"="+freshToken)
+	respFresh, err := http.DefaultClient.Do(reqFresh)
+	if err != nil {
+		t.Fatalf("GET fresh: %v", err)
+	}
+	respFresh.Body.Close()
+	if got := respFresh.Header.Get("Set-Cookie"); got != "" {
+		t.Fatalf("expected no Set-Cookie for fresh cookie, got %q", got)
+	}
+
+	// A cookie older than 30 minutes (still valid, <=30m remaining) should be refreshed.
+	agingToken, _ := deps.MagicAuth.CreateCookieToken("mykey", time.Now().Add(-35*time.Minute))
+	reqAging, _ := http.NewRequest(http.MethodGet, srv.URL+"/app/mykey/", nil)
+	reqAging.Header.Set("Cookie", deps.MagicAuth.CookieName("mykey")+"="+agingToken)
+	respAging, err := http.DefaultClient.Do(reqAging)
+	if err != nil {
+		t.Fatalf("GET aging: %v", err)
+	}
+	respAging.Body.Close()
+	refreshed := respAging.Header.Get("Set-Cookie")
+	if !strings.HasPrefix(refreshed, "gowa_admin_auth_mykey=") {
+		t.Fatalf("expected refreshed Set-Cookie, got %q", refreshed)
+	}
+	refreshedPair := strings.Split(refreshed, ";")[0]
+	if !deps.MagicAuth.HasValidCookie(refreshedPair, "mykey", time.Now().Add(55*time.Minute)) {
+		t.Fatal("expected refreshed cookie to be valid for ~1 hour from now")
+	}
 }
 
 // ---- 5. Autologin with invalid token ----
