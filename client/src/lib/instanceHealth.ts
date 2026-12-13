@@ -21,10 +21,12 @@ export function useInstanceStatuses(enabled = true) {
   return { ...query, byId }
 }
 
+export const AVAILABLE_VERSIONS_FETCH_LIMIT = 100
+
 export function useLatestGowaVersion(): string | undefined {
   const { data = [] } = useQuery({
     queryKey: ['versions', 'available'],
-    queryFn: () => apiClient.getAvailableVersions(5),
+    queryFn: () => apiClient.getAvailableVersions(AVAILABLE_VERSIONS_FETCH_LIMIT),
     staleTime: 5 * 60 * 1000,
   })
   return data.find(version => version.version !== 'latest' && version.isLatest)?.version

@@ -29,3 +29,75 @@ export function hasNewerVersion(currentVersion: string | null | undefined, lates
 
   return compareVersions(latest, current) === 1
 }
+
+export function parseMajorVersion(version: string): number | null {
+  const parts = parseVersionParts(version)
+  return parts ? parts[0] : null
+}
+
+export interface MajorVersionGroup<T extends { version: string; installed: boolean }> {
+  major: number
+  label: string
+  versions: T[]
+}
+
+export interface GroupVersionsOptions {
+  perMajorLimit?: number
+  maxMajors?: number
+  selectedVersion?: string
+}
+
+// groupVersionsByMajor merges available and installed concrete releases into
+// major-version groups (e.g. v10, v9, v8) sorted newest-first, keeping up to
+// maxMajors recent major lines and perMajorLimit recent releases per major line
+// (plus any installed or currently selected versions).
+export function groupVersionsByMajor<T extends { version: string; installed: boolean }>(
+  available: T[],
+  installed: T[],
+  options: GroupVersionsOptions = {},
+): MajorVersionGroup<T>[] {
+  const { perMajorLimit = 5, maxMajors = 3, selectedVersion } = options
+  const byVersion = new Map<string, T>()
+
+  for (const item of available) {
+    if (item.version === 'latest') continue
+    byVersion.set(item.version, item)
+  }
+  for (const item of installed) {
+    if (item.version === 'latest') continue
+    const existing = byVersion.get(item.version)
+    byVersion.set(item.version, existing ? { ...existing, ...item, installed: true } : item)
+  }
+
+  const byMajor = new Map<number, T[]>()
+  for (const item of byVersion.values()) {
+    const major = parseMajorVersion(item.version)
+    if (major === null) continue
+    const list = byMajor.get(major) ?? []
+    list.push(item)
+    byMajor.set(major, list)
+  }
+
+  const sortedMajors = Array.from(byMajor.keys()).sort((a, b) => b - a)
+  const keptMajors = new Set<number>(sortedMajors.slice(0, maxMajors))
+  for (const major of sortedMajors) {
+    const list = byMajor.get(major) ?? []
+    if (list.some(v => v.installed || v.version === selectedVersion)) {
+      keptMajors.add(major)
+    }
+  }
+
+  return sortedMajors
+    .filter(major => keptMajors.has(major))
+    .map(major => {
+      const sorted = [...(byMajor.get(major) ?? [])].sort((a, b) => (compareVersions(b.version, a.version) ?? 0))
+      const picked = sorted.filter((item, index) => (
+        index < perMajorLimit || item.installed || item.version === selectedVersion
+      ))
+      return {
+        major,
+        label: `v${major}`,
+        versions: picked,
+      }
+    })
+}

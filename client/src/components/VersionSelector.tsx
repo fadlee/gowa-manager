@@ -1,12 +1,17 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../lib/api'
+import { AVAILABLE_VERSIONS_FETCH_LIMIT } from '../lib/instanceHealth'
+import { groupVersionsByMajor } from '../lib/version'
 import { Button } from './ui/button'
 import { Badge } from './ui/badge'
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from './ui/select'
@@ -28,27 +33,31 @@ export function VersionSelector({ value, onChange, disabled }: VersionSelectorPr
     queryFn: () => apiClient.getInstalledVersions(),
   })
 
-  // Get available versions
+  // Get available versions (large enough window to retain v8, v9, v10+ lines)
   const { data: availableVersions = [], refetch: refetchAvailable } = useQuery({
     queryKey: ['versions', 'available'],
-    queryFn: () => apiClient.getAvailableVersions(5),
+    queryFn: () => apiClient.getAvailableVersions(AVAILABLE_VERSIONS_FETCH_LIMIT),
   })
 
-  // Combine and deduplicate versions
-  const allVersions = [
-    ...availableVersions.slice(0, 6), // Show available versions from GitHub (includes 'latest' as first option)
-    ...installedVersions.filter(v => 
-      // Only add installed versions that aren't already in available list
-      !availableVersions.some(av => av.version === v.version)
-    )
-  ]
-  // "latest" runs the newest installed version, so it must stay selectable
-  // when the GitHub release list is unavailable (offline or rate-limited).
-  if (!allVersions.some(v => v.version === 'latest')) {
-    allVersions.unshift({ version: 'latest', path: '', installed: installedVersions.some(v => v.installed), isLatest: false })
+  // Keep 'latest' pinned at the top, even when GitHub is unreachable.
+  const latestOption = availableVersions.find(v => v.version === 'latest') || {
+    version: 'latest',
+    path: '',
+    installed: installedVersions.some(v => v.installed),
+    isLatest: false,
   }
 
-  const selectedVersion = allVersions.find(v => v.version === value) || 
+  // Group concrete versions by major line (v10, v9, v8, ...) so newer major
+  // releases never push older major lines out of the selector.
+  const versionGroups = groupVersionsByMajor(availableVersions, installedVersions, {
+    perMajorLimit: 5,
+    maxMajors: 3,
+    selectedVersion: value,
+  })
+
+  const allVersions = [latestOption, ...versionGroups.flatMap(group => group.versions)]
+
+  const selectedVersion = allVersions.find(v => v.version === value) ||
     { version: value, installed: false, isLatest: false }
 
   const handleInstallVersion = async (version: string) => {
@@ -81,14 +90,29 @@ export function VersionSelector({ value, onChange, disabled }: VersionSelectorPr
             <SelectValue placeholder="Select version" />
           </SelectTrigger>
           <SelectContent>
-            {allVersions.map((version) => (
-              <SelectItem key={version.version} value={version.version}>
-                <span className="flex items-center gap-2">
-                  {version.version}
-                  {version.isLatest && <Badge variant="secondary" className="text-xs py-0">Latest</Badge>}
-                  {!version.installed && <span className="text-yellow-500 text-xs">(Not Installed)</span>}
-                </span>
-              </SelectItem>
+            <SelectItem value={latestOption.version}>
+              <span className="flex items-center gap-2">
+                {latestOption.version}
+                {latestOption.isLatest && <Badge variant="secondary" className="text-xs py-0">Latest</Badge>}
+                {!latestOption.installed && <span className="text-yellow-500 text-xs">(Not Installed)</span>}
+              </span>
+            </SelectItem>
+            {versionGroups.map((group) => (
+              <SelectGroup key={group.major}>
+                <SelectSeparator />
+                <SelectLabel className="text-xs text-gray-500 dark:text-gray-400">
+                  GOWA {group.label}
+                </SelectLabel>
+                {group.versions.map((version) => (
+                  <SelectItem key={version.version} value={version.version}>
+                    <span className="flex items-center gap-2">
+                      {version.version}
+                      {version.isLatest && <Badge variant="secondary" className="text-xs py-0">Latest</Badge>}
+                      {!version.installed && <span className="text-yellow-500 text-xs">(Not Installed)</span>}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
           </SelectContent>
         </Select>
