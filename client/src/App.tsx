@@ -11,6 +11,7 @@ import { BellRing, MessagesSquare, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette'
 import { UserMenu } from './components/UserMenu'
+import { VersionUpdateBanner } from './components/VersionUpdateBanner'
 import { hasNewerVersion } from './lib/version'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
 
@@ -53,17 +54,28 @@ function App() {
   }
 
   if (needsSetup) {
-    return <SetupPage />;
+    return (
+      <>
+        <VersionUpdateBanner />
+        <SetupPage />
+      </>
+    );
   }
 
   if (!isAuthenticated) {
-    return <LoginPage />;
+    return (
+      <>
+        <VersionUpdateBanner />
+        <LoginPage />
+      </>
+    );
   }
 
   const isSuperadmin = user?.role === 'superadmin';
 
   return (
     <div className="min-h-screen bg-white dark:bg-gray-950">
+      <VersionUpdateBanner />
       <header className="sticky top-0 z-40 h-14 border-b border-gray-200 bg-white/90 backdrop-blur dark:border-gray-800 dark:bg-gray-950/90">
         <div className="flex h-full items-center gap-3 px-3 sm:px-4">
           <Link to="/" className="flex min-w-0 items-center gap-2.5">

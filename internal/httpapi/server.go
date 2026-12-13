@@ -22,6 +22,9 @@ type Dependencies struct {
 	AllowedOrigins []string
 	TestPanicRoute bool
 	StaticFS       fs.FS
+	// BootID optionally overrides the per-process boot identifier exposed by
+	// GET /api/version. When empty, a random process-wide ID is used.
+	BootID string
 	// Users backs manager authentication. When nil (tests only), the
 	// protected routes are served without authentication.
 	Users             *users.Service
@@ -69,6 +72,7 @@ type InstanceDirResolver interface {
 func New(deps Dependencies) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", healthHandler)
+	mux.HandleFunc("/api/version", appVersionHandler(deps.StaticFS, deps.BootID))
 	if deps.Readiness != nil {
 		mux.HandleFunc("/api/ready", readyHandler(deps.Readiness))
 	}

@@ -12,6 +12,7 @@ curl -H "Authorization: Bearer gowa_xxx" http://localhost:3000/api/instances
 |---|---|---|
 | GET | `/api/health` | Liveness check. |
 | GET | `/api/ready` | Readiness check. |
+| GET | `/api/version` | Deployed frontend + backend build/boot hash (`Cache-Control: no-store`) for automatic update detection. |
 | GET | `/api/auth/status` | `{ needsSetup, user }` for the current caller. |
 | POST | `/api/auth/setup` | Register the first superadmin: `{ "setupToken", "username", "password" }`. |
 | POST | `/api/auth/login` | Start a session: `{ "username", "password" }`. |

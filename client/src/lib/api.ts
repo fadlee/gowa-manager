@@ -17,6 +17,7 @@ import type {
   CreatedApiKey,
   CreateUserRequest,
   UpdateUserRequest,
+  AppVersionResponse,
 } from '../types';
 
 const API_BASE = '/api';
@@ -236,6 +237,26 @@ class ApiClient {
   }
 
   // System management
+  async getAppVersion(): Promise<AppVersionResponse | null> {
+    try {
+      const response = await fetch(`${API_BASE}/version`, {
+        cache: 'no-store',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) return null;
+      const data = (await response.json()) as Partial<AppVersionResponse>;
+      if (typeof data.hash !== 'string' || !data.hash) return null;
+      return {
+        hash: data.hash,
+        version: typeof data.version === 'string' ? data.version : '',
+        frontendHash: typeof data.frontendHash === 'string' ? data.frontendHash : undefined,
+        bootId: typeof data.bootId === 'string' ? data.bootId : '',
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async getSystemStatus(): Promise<SystemStatus> {
     return this.request<SystemStatus>('/system/status');
   }

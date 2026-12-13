@@ -214,3 +214,10 @@ export interface UpdateUserRequest {
   role?: UserRole;
   isActive?: boolean;
 }
+
+export interface AppVersionResponse {
+  hash: string;
+  version: string;
+  frontendHash?: string;
+  bootId: string;
+}
