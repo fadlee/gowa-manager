@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"time"
 )
 
 var versionTagPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$`)
@@ -285,39 +284,21 @@ func compareVersions(a, b string) int {
 	return strings.Compare(a, b)
 }
 
+// latestReleaseTag picks the highest semantic version from releases rather
+// than the most recently published one, so maintenance releases on an older
+// major line (e.g. GOWA v9.12.x published after v10.0.0) do not override the
+// latest major release.
 func latestReleaseTag(releases []GitHubRelease) string {
 	if len(releases) == 0 {
 		return ""
 	}
-	allPublishedAtValid := true
-	for _, release := range releases {
-		if parsePublishedAt(release.PublishedAt).IsZero() {
-			allPublishedAtValid = false
-			break
-		}
-	}
-
 	latest := releases[0]
 	for _, release := range releases[1:] {
-		if allPublishedAtValid {
-			if parsePublishedAt(release.PublishedAt).After(parsePublishedAt(latest.PublishedAt)) {
-				latest = release
-			}
-			continue
-		}
 		if compareVersions(release.TagName, latest.TagName) > 0 {
 			latest = release
 		}
 	}
 	return latest.TagName
-}
-
-func parsePublishedAt(value string) time.Time {
-	publishedAt, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		return time.Time{}
-	}
-	return publishedAt
 }
 
 func versionParts(version string) []int {

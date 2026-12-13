@@ -230,6 +230,18 @@ func normalizeNestedDevices(value any) ([]map[string]any, bool) {
 		devices, err := recordsFromArray(typed)
 		return devices, err == nil
 	case map[string]any:
+		// GOWA v10 wraps paginated lists in {"data": [...], "pagination": {...}}.
+		for _, key := range []string{"data", "devices", "sessions", "accounts"} {
+			if nested, ok := typed[key]; ok {
+				switch inner := nested.(type) {
+				case nil:
+					return []map[string]any{}, true
+				case []any:
+					devices, err := recordsFromArray(inner)
+					return devices, err == nil
+				}
+			}
+		}
 		return recordsFromObjectMap(typed)
 	default:
 		return nil, false

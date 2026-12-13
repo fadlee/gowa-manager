@@ -160,8 +160,10 @@ func (a *AutoUpdate) Check(ctx context.Context) (httpapi.AutoUpdateCheckResult, 
 
 	a.logger.Info("auto-update: checking for updates")
 
-	// Get latest version from GitHub.
-	available, err := a.versions.GetAvailableVersions(ctx, 1)
+	// Fetch recent releases (not just 1) so a maintenance patch on an older
+	// major line (e.g. v9.12.x published after v10.x) does not mask the
+	// highest semver release.
+	available, err := a.versions.GetAvailableVersions(ctx, 10)
 	if err != nil {
 		a.logger.Error("auto-update: error during update check", "error", err)
 		return httpapi.AutoUpdateCheckResult{Success: false}, nil

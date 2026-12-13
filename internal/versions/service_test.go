@@ -128,6 +128,34 @@ func TestGetAvailableVersionsDeterminesLatestFromOutOfOrderPublishedAt(t *testin
 	}
 }
 
+func TestGetAvailableVersionsPrefersHigherMajorOverNewerMaintenanceRelease(t *testing.T) {
+	dataDir := t.TempDir()
+	writeBinary(t, dataDir, "v10.0.0", []byte("installed"), time.Now())
+	// GOWA publishes v9.12.x proto maintenance releases after v10.0.0.
+	// Semver v10.0.0 must still be selected as latest rather than v9.12.3.
+	releases := &fakeReleaseLister{releases: []GitHubRelease{
+		{TagName: "v9.12.3", PublishedAt: "2026-12-12T08:24:51Z"},
+		{TagName: "v10.0.0", PublishedAt: "2026-12-12T06:33:21Z"},
+	}}
+	service := NewService(dataDir, releases)
+
+	available, err := service.GetAvailableVersions(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("GetAvailableVersions() error = %v", err)
+	}
+
+	wantPath := filepath.Join(dataDir, "bin", "versions", "v10.0.0", binaryName())
+	if available[0].Version != "latest" || !available[0].Installed || available[0].Path != wantPath {
+		t.Fatalf("latest entry = %+v, want installed v10.0.0 at %q", available[0], wantPath)
+	}
+	if available[1].Version != "v9.12.3" || available[1].IsLatest {
+		t.Fatalf("first release = %+v, want non-latest v9.12.3", available[1])
+	}
+	if available[2].Version != "v10.0.0" || !available[2].IsLatest {
+		t.Fatalf("second release = %+v, want latest v10.0.0", available[2])
+	}
+}
+
 func TestGetAvailableVersionsDeterminesLatestByVersionWhenPublishedAtMissing(t *testing.T) {
 	dataDir := t.TempDir()
 	writeBinary(t, dataDir, "v1.10.0", []byte("installed"), time.Now())

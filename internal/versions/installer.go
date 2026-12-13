@@ -52,11 +52,13 @@ func NewInstaller(dataDir string, releases ReleaseLister, client *http.Client) *
 }
 
 func (i *VersionInstaller) Install(ctx context.Context, version string) (InstallResult, error) {
-	// Resolve the "latest" alias to the actual latest release tag from GitHub,
-	// matching the Bun backend behaviour where "latest" fetches /releases/latest
-	// and installs whatever tag is returned.
+	// Resolve the "latest" alias to the highest semantic version among recent
+	// GitHub releases so maintenance releases on an older major line (e.g.
+	// v9.12.x published after v10.x) do not override v10.
+	var releases []GitHubRelease
 	if version == "latest" {
-		releases, err := i.releases.ListReleases(ctx, 1)
+		var err error
+		releases, err = i.releases.ListReleases(ctx, 100)
 		if err != nil {
 			return InstallResult{}, fmt.Errorf("failed to resolve latest version: %w", err)
 		}
@@ -77,9 +79,11 @@ func (i *VersionInstaller) Install(ctx context.Context, version string) (Install
 		return InstallResult{Version: version, Path: finalPath, Size: info.Size(), AlreadyInstalled: true}, nil
 	}
 
-	releases, err := i.releases.ListReleases(ctx, 20)
-	if err != nil {
-		return InstallResult{}, err
+	if releases == nil {
+		releases, err = i.releases.ListReleases(ctx, 100)
+		if err != nil {
+			return InstallResult{}, err
+		}
 	}
 	asset, ok := findReleaseAsset(releases, version)
 	if !ok {

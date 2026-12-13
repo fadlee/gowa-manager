@@ -88,9 +88,9 @@ const devices = await response.json();`
     },
     {
       method: 'GET',
-      path: '/login/qr',
+      path: '/devices/{device_id}/login',
       title: 'Login QR',
-      description: 'Fetch or display QR login flow when the session is not paired.',
+      description: 'Fetch QR login details for a device slot when it is not paired.',
       icon: QrCode,
     },
     {

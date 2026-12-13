@@ -113,6 +113,32 @@ func TestInstallerResolvesLatestAliasToActualTag(t *testing.T) {
 	}
 }
 
+func TestInstallerLatestResolvesHighestSemverWhenOlderMajorPublishedLater(t *testing.T) {
+	dataDir := t.TempDir()
+	zipBody := makeZip(t, map[string][]byte{binaryName(): []byte("v10-binary")})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(zipBody)
+	}))
+	t.Cleanup(server.Close)
+
+	lister := &fakeReleaseLister{releases: []GitHubRelease{
+		{TagName: "v9.12.3", PublishedAt: "2026-12-12T08:24:51Z", Assets: []GitHubAsset{{Name: assetNameForRuntimeInstaller(), BrowserDownloadURL: server.URL}}},
+		{TagName: "v10.0.0", PublishedAt: "2026-12-12T06:33:21Z", Assets: []GitHubAsset{{Name: assetNameForRuntimeInstaller(), BrowserDownloadURL: server.URL}}},
+	}}
+	installer := NewInstaller(dataDir, lister, server.Client())
+
+	result, err := installer.Install(context.Background(), "latest")
+	if err != nil {
+		t.Fatalf("Install(latest) error = %v", err)
+	}
+	if result.Version != "v10.0.0" {
+		t.Fatalf("result.Version = %q, want v10.0.0", result.Version)
+	}
+	if len(lister.limits) != 1 || lister.limits[0] < 10 {
+		t.Fatalf("ListReleases limits = %+v, want single fetch with limit >= 10", lister.limits)
+	}
+}
+
 func TestInstallerLatestAliasFailsWhenNoReleases(t *testing.T) {
 	dataDir := t.TempDir()
 	installer := NewInstaller(dataDir, &fakeReleaseLister{releases: nil}, nil)

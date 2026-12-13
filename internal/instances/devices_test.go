@@ -76,6 +76,20 @@ func TestDeviceClientCountsOnlyLoggedInDevices(t *testing.T) {
 			body:      `{"code":"SUCCESS","results":[{"name":"Phone","device":"62811:1@s.whatsapp.net"}]}`,
 			wantCount: 1, wantTotal: 1, wantConnected: true,
 		},
+		{
+			name: "GOWA v10 paginated results with mixed device states",
+			body: `{"code":"SUCCESS","message":"List devices","results":{"data":[
+				{"id":"a","state":"logged_in","jid":"62811@s.whatsapp.net","phone_number":"62811","display_name":"Ops"},
+				{"id":"b","state":"connected"},
+				{"id":"c","state":"disconnected","jid":"62812@s.whatsapp.net"}
+			],"pagination":{"limit":0,"offset":0,"total":3}}}`,
+			wantCount: 1, wantTotal: 3, wantConnected: true,
+		},
+		{
+			name:      "GOWA v10 paginated results with empty data",
+			body:      `{"code":"SUCCESS","message":"List devices","results":{"data":[],"pagination":{"limit":0,"offset":0,"total":0}}}`,
+			wantCount: 0, wantTotal: 0, wantConnected: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

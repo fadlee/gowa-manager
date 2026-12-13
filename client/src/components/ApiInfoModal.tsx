@@ -154,13 +154,13 @@ export function ApiInfoModal({ open, onOpenChange, instance }: ApiInfoModalProps
             {basicAuthPairs.length === 0 ? (
               <div className="flex gap-2 items-start">
                 <pre className="flex-1 p-3 font-mono text-xs whitespace-pre-wrap break-words bg-gray-100 rounded-md border">
-                  {`curl "${proxyUrl}/app/devices"`}
+                  {`curl "${proxyUrl}/devices"`}
                 </pre>
                 <CopyButton
                   variant="ghost"
                   size="sm"
                   className="shrink-0"
-                  content={`curl "${proxyUrl}/app/devices"`}
+                  content={`curl "${proxyUrl}/devices"`}
                   aria-label="Copy curl command"
                 />
               </div>
@@ -176,13 +176,13 @@ export function ApiInfoModal({ open, onOpenChange, instance }: ApiInfoModalProps
                     </div>
                     <div className="flex gap-2 items-start">
                       <pre className="flex-1 p-3 font-mono text-xs whitespace-pre-wrap break-words bg-gray-100 rounded-md border">
-                        {generateCurl(generateToken(pair), proxyUrl + '/app/devices')}
+                        {generateCurl(generateToken(pair), proxyUrl + '/devices')}
                       </pre>
                       <CopyButton
                         variant="ghost"
                         size="sm"
                         className="shrink-0"
-                        content={generateCurl(generateToken(pair), proxyUrl + '/app/devices')}
+                        content={generateCurl(generateToken(pair), proxyUrl + '/devices')}
                         aria-label={`Copy curl command for auth ${index + 1}`}
                       />
                     </div>
