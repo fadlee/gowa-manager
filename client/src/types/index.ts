@@ -148,6 +148,7 @@ export interface CliFlags {
   basePath?: string;
   debug?: boolean;
   webhookSecret?: string;
+  webhookEvents?: string[];
 }
 
 export interface InstanceConfig {

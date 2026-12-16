@@ -4,6 +4,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Switch } from '../ui/switch'
 import type { CliFlags } from '../../types'
+import { WebhookEventsPicker } from './WebhookEventsPicker'
 
 interface WebhooksSectionProps {
   flags: CliFlags
@@ -150,6 +151,12 @@ export function WebhooksSection({ flags, updateFlag, updateFlags }: WebhooksSect
       <p className="text-xs text-gray-500 dark:text-gray-400">
         Tip: use a public HTTPS URL or a tunnel such as ngrok/localtunnel for local development.
       </p>
+
+      <WebhookEventsPicker
+        value={flags.webhookEvents}
+        onChange={(events) => updateFlag('webhookEvents', events)}
+        hasActiveWebhook={(flags.webhooks || []).some((webhook) => !isWebhookDisabled(webhook))}
+      />
     </div>
   )
 }

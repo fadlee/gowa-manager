@@ -59,6 +59,7 @@ func TestConfigFlagsToArgs(t *testing.T) {
 		BasePath:      "/app/ABC12345",
 		Debug:         &debug,
 		WebhookSecret: "hook-secret",
+		WebhookEvents: []string{"message", "message.ack"},
 	})
 
 	want := []string{
@@ -73,6 +74,7 @@ func TestConfigFlagsToArgs(t *testing.T) {
 		"--base-path=/app/ABC12345",
 		"--debug=true",
 		"--webhook-secret=hook-secret",
+		"--webhook-events=message,message.ack",
 	}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("FlagsToArgs = %#v, want %#v", args, want)

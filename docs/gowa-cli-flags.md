@@ -72,6 +72,13 @@ gowa rest [flags]
 - **Example**: `--webhook-secret="super-secret-key"`
 - **UI**: Password input field
 
+#### Webhook Events
+- **Flag**: `--webhook-events <string>`
+- **Default**: empty (all events are forwarded)
+- **Description**: Comma-separated whitelist of events forwarded to webhooks (config key: `webhookEvents`, a string array). Requires a GOWA version that supports the flag.
+- **Example**: `--webhook-events="message,message.ack,group.participants"`
+- **UI**: "All events / Only selected" toggle under Webhooks; "Only selected" shows events as chips grouped by category, with per-group All/None
+
 ### System Flags (Not configurable via UI)
 
 #### Port

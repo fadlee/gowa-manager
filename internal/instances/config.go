@@ -22,6 +22,7 @@ type CLIFlags struct {
 	BasePath          string          `json:"basePath,omitempty"`
 	Debug             *bool           `json:"debug,omitempty"`
 	WebhookSecret     string          `json:"webhookSecret,omitempty"`
+	WebhookEvents     []string        `json:"webhookEvents,omitempty"`
 	Raw               map[string]json.RawMessage
 }
 
@@ -92,6 +93,9 @@ func FlagsToArgs(flags CLIFlags) []string {
 	}
 	if flags.WebhookSecret != "" {
 		args = append(args, "--webhook-secret="+flags.WebhookSecret)
+	}
+	if len(flags.WebhookEvents) > 0 {
+		args = append(args, "--webhook-events="+strings.Join(flags.WebhookEvents, ","))
 	}
 	return args
 }
@@ -205,6 +209,7 @@ func flagsFromRaw(raw map[string]json.RawMessage) CLIFlags {
 	_ = json.Unmarshal(raw["basePath"], &flags.BasePath)
 	_ = json.Unmarshal(raw["debug"], &flags.Debug)
 	_ = json.Unmarshal(raw["webhookSecret"], &flags.WebhookSecret)
+	_ = json.Unmarshal(raw["webhookEvents"], &flags.WebhookEvents)
 	return flags
 }
 
@@ -284,6 +289,9 @@ func mergeFlags(base CLIFlags, user CLIFlags) CLIFlags {
 	if user.WebhookSecret != "" {
 		merged.WebhookSecret = user.WebhookSecret
 	}
+	if user.WebhookEvents != nil {
+		merged.WebhookEvents = user.WebhookEvents
+	}
 	return merged
 }
 
@@ -334,6 +342,9 @@ func flagsToRaw(flags CLIFlags) json.RawMessage {
 	}
 	if flags.WebhookSecret != "" {
 		raw["webhookSecret"] = mustMarshal(flags.WebhookSecret)
+	}
+	if flags.WebhookEvents != nil {
+		raw["webhookEvents"] = mustMarshal(flags.WebhookEvents)
 	}
 	return mustMarshal(raw)
 }
