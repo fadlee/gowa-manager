@@ -8,6 +8,7 @@ import type {
   InstanceFilePreviewResponse,
   InstanceLogsResponse,
   ApiSuccess,
+  CommandPreviewLine,
   AdminLinkResponse,
   SystemStatus,
   VersionInfo,
@@ -161,6 +162,15 @@ class ApiClient {
   async deleteInstance(id: number): Promise<ApiSuccess> {
     return this.request<ApiSuccess>(`/instances/${id}`, {
       method: 'DELETE',
+    });
+  }
+
+  // Previews the arguments GOWA starts with; config is an unsaved config to
+  // compare with the saved one. Nothing is saved.
+  async getCommandPreview(id: number, config?: string): Promise<{ lines: CommandPreviewLine[] }> {
+    return this.request<{ lines: CommandPreviewLine[] }>(`/instances/${id}/command-preview`, {
+      method: 'POST',
+      body: JSON.stringify(config === undefined ? {} : { config }),
     });
   }
 

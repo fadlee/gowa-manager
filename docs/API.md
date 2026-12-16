@@ -40,6 +40,7 @@ curl -H "Authorization: Bearer gowa_xxx" http://localhost:3000/api/instances
 | GET | `/api/instances/{id}/files/download?path=<file>` | Download a file. |
 | POST | `/api/instances/{id}/reset-data` | Stop the instance and wipe its data folder (WhatsApp sessions included). |
 | POST | `/api/instances/{id}/admin-link` | Create a signed one-click link to the instance UI. |
+| POST | `/api/instances/{id}/command-preview` | Arguments GOWA starts with. Body `{"config":"<json>"}` (optional) compares an unsaved config: `{"lines":[{"arg","change"}]}`, `change` is `added`, `removed` or absent. Passwords and secrets are masked; nothing is saved. |
 | POST | `/api/instances/{id}/test-connection` | Check that the instance answers. |
 
 `config` is a JSON string with the instance's GOWA flags and environment, for example `basicAuth`, webhooks, and OS name.

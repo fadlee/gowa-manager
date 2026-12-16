@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowLeft, ArrowUpCircle, ChevronDown, Clock, LayoutPanelTop, Play, RotateCcw, Square } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowUpCircle, ChevronDown, Clock, Play, RotateCcw, Square } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { flagsFromConfig } from '../../lib/basicAuth'
 import type { InstanceAction } from '../../lib/instanceHealth'
@@ -10,7 +10,6 @@ import { ApiSection } from '../instance-detail/ApiSection'
 import { SettingsSection } from '../instance-detail/SettingsSection'
 import { FilesSection } from '../instance-detail/FilesSection'
 import { LogsSection } from '../instance-detail/LogsSection'
-import { DangerZoneSection } from '../instance-detail/DangerZoneSection'
 import { BasicAuthBadge, BasicAuthWarning } from '../BasicAuthRequirement'
 import { ConfirmDialog, StatusPill } from './primitives'
 import { formatUptime, versionLabel, versionTitle, type InstanceRowData } from './model'
@@ -104,9 +103,6 @@ export function InstanceDetailPanel({ row, tab, pending, onTabChange, onAction, 
                 <Button variant="outline" size="sm" disabled={pending} onClick={() => onAction('restart', instance)} aria-label="Restart">
                   <RotateCcw className={cn('h-4 w-4 md:mr-1.5', pending && 'animate-spin')} /><span className="hidden md:inline">Restart</span>
                 </Button>
-                <Button variant="outline" size="sm" className="hidden lg:inline-flex" onClick={() => onTabChange('admin')}>
-                  <LayoutPanelTop className="mr-1.5 h-4 w-4" />Open Admin
-                </Button>
               </>
             ) : (
               <Button size="sm" disabled={pending} onClick={() => onAction('start', instance)}>
@@ -171,12 +167,7 @@ export function InstanceDetailPanel({ row, tab, pending, onTabChange, onAction, 
         {tab === 'logs' && <LogsSection instance={instance} />}
         {tab === 'api' && <ApiSection instance={instance} />}
         {tab === 'files' && <FilesSection instance={instance} />}
-        {tab === 'settings' && (
-          <div className="space-y-10">
-            <SettingsSection instance={instance} />
-            <DangerZoneSection instance={instance} onDeleted={onDeleted} />
-          </div>
-        )}
+        {tab === 'settings' && <SettingsSection key={instance.id} instance={instance} onDeleted={onDeleted} />}
       </div>
 
       {adminLoaded && running && <AdminFrame instance={instance} className={showAdmin ? 'flex' : 'hidden'} />}

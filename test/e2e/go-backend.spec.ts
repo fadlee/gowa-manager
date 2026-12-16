@@ -64,6 +64,12 @@ async function openTab(page: Page, label: string) {
   await page.getByRole('navigation', { name: 'Instance sections' }).getByRole('button', { name: label }).click();
 }
 
+/** Open the Settings tab's danger zone section. */
+async function openDangerZone(page: Page) {
+  await openTab(page, 'Settings');
+  await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Danger zone' }).click();
+}
+
 /** Create an instance via the UI and return its name. */
 async function createInstanceViaUI(page: Page, name: string): Promise<string> {
   // "New" in the sidebar, or "New instance" on the empty state.
@@ -207,8 +213,7 @@ test.describe('Go backend E2E', () => {
     await login(page);
     await openInstance(page, 'kill-detail-instance');
 
-    // The danger zone sits at the bottom of the Settings tab.
-    await openTab(page, 'Settings');
+    await openDangerZone(page);
 
     // Click "Force Kill" to reveal confirmation.
     await page.getByRole('button', { name: 'Force Kill' }).click();
@@ -232,7 +237,7 @@ test.describe('Go backend E2E', () => {
     await login(page);
 
     await openInstance(page, 'delete-detail-instance');
-    await openTab(page, 'Settings');
+    await openDangerZone(page);
 
     // Click Delete to reveal confirmation.
     await page.getByRole('button', { name: 'Delete', exact: true }).click();
@@ -256,7 +261,7 @@ test.describe('Go backend E2E', () => {
     await login(page);
 
     await openInstance(page, 'reset-detail-instance');
-    await openTab(page, 'Settings');
+    await openDangerZone(page);
 
     // Click "Reset Data" to reveal confirmation.
     await page.getByRole('button', { name: 'Reset Data' }).click();

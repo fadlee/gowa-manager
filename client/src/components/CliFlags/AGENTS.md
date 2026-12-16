@@ -2,105 +2,27 @@
 
 ## 1. Identity
 
-- **Responsibility**: UI for configuring instance CLI flags before start/restart.
-  - Basic auth users.
-  - Webhook URLs.
-  - Advanced options (validation, OS name, auto-mark-read, auto-reply, webhook secret).
-- **Entrypoints**:
-  - `index.tsx` – `CliFlagsComponent` that composes all sections.
-  - `BasicAuthSection.tsx`, `WebhooksSection.tsx`, `AdvancedOptionsSection.tsx`.
+- **Responsibility**: controls for an instance's GOWA CLI flags (`CliFlags` in `client/src/types/index.ts`), grouped into sections.
+- **Sections** are defined in `client/src/lib/settingsSections.ts` (`FLAG_SECTIONS`: id, title, description, the flag keys each owns). Every `CliFlags` key belongs to exactly one section; a test checks this.
+  - `access` → `BasicAuthSection.tsx`
+  - `webhooks` → `WebhooksSection.tsx` (URLs, secret, `WebhookEventsPicker`, `WebhookIgnoreJidsInput`, include-outgoing switch)
+  - `messaging` → `MessagingSection.tsx` (auto reply, auto mark read)
+  - `system` → `SystemSection.tsx` (device name / `os`, read-only base path, account validation, debug)
 
----
+## 2. Entry points (`index.tsx`)
 
-## 2. How It Works
+- `CliFlagsSection({ section, flags, onChange })` renders one section. Used by the instance Settings tab (`components/instance-detail/SettingsSection.tsx`), which adds section navigation, the save bar, the unsaved-changes guard and the command preview.
+- `CliFlagsComponent({ flags, onChange })` stacks all sections with headings, for forms without navigation (`EditInstanceDialog`).
+- Sections receive `updateFlag(key, value)`; use `updateFlags(partial)` when one action changes several keys (stale-closure bug otherwise).
 
-- `CliFlagsComponent`:
-  - Receives `flags: CliFlags` and `onChange(flags)`.
-  - Internally defines `updateFlag(key, value)` which copies current flags and overrides a single key.
-  - Renders sections in order:
-    - `BasicAuthSection` → `WebhooksSection` → `AdvancedOptionsSection`.
+## 3. Adding a flag
 
-- Each section is responsible for one part of the `CliFlags` type from `client/src/types/index.ts`.
+1. Go: `internal/instances/config.go` (`CLIFlags`, `FlagsToArgs`, `flagsFromRaw`, `mergeFlags`, `flagsToRaw`) plus a test. Send a flag newer GOWA versions added only when it is set, so older binaries keep starting.
+2. TS: `CliFlags` type, the owning section's `keys` in `FLAG_SECTIONS`, and the control in that section component.
+3. Docs: `docs/gowa-cli-flags.md`.
 
----
+## 4. Gotchas
 
-## 3. Patterns & Conventions
-
-### 3.1 List editing (auth/webhooks)
-
-- **BasicAuthSection**:
-  - Uses local `newAuth` state and `flags.basicAuth` array.
-  - Adds entry on:
-    - Button click.
-    - Password blur when username/password are filled.
-    - Enter press on password field.
-  - Includes small UX helpers:
-    - Show/hide password per-row.
-    - Copy password to clipboard with a temporary "Copied" state.
-    - Remove row via icon button.
-
-- **WebhooksSection**:
-  - Uses `newWebhook` input and `flags.webhooks` array.
-  - Adds entry on:
-    - Button click.
-    - Blur when input has content.
-    - Enter key.
-  - Each row has a remove icon button.
-
-### 3.2 Toggle & simple inputs (advanced)
-
-- **AdvancedOptionsSection**:
-  - Collapsible panel using `showAdvanced` state and a `Button` with Chevron icons.
-  - Uses `Switch` + `Input` from `ui/` for flags:
-    - `accountValidation`, `os`, `autoMarkRead`, `autoReply`, `webhookSecret`.
-  - Some options (like `debug`, `basePath`) are commented out but show intended future fields.
-
----
-
-## 4. Touch Points / Key Files
-
-- `index.tsx` – parent component used inside dialogs/forms.
-- `BasicAuthSection.tsx` – reference for password list UX.
-- `WebhooksSection.tsx` – reference for editable list of strings.
-- `AdvancedOptionsSection.tsx` – reference for collapsible "advanced" sections.
-
-These are typically used from:
-- `CreateInstanceDialog.tsx` / `EditInstanceDialog.tsx` via `CliFlagsComponent`.
-
----
-
-## 5. JIT Index Hints
-
-From `client/`:
-
-```bash
-# Find all CLI flags-related components
-rg -n "CliFlagsComponent" client/src
-rg -n "BasicAuthSection" client/src
-rg -n "WebhooksSection" client/src
-rg -n "AdvancedOptionsSection" client/src
-
-# Find flags type
-rg -n "interface CliFlags" client/src/types
-```
-
----
-
-## 6. Common Gotchas
-
-- **Flags shape**: When adding new flags, update:
-  - `CliFlags` type in `client/src/types/index.ts`.
-  - `CliFlagsComponent.updateFlag` usage or section components accordingly.
-  - Backend `ConfigParser` and any corresponding CLI mappings.
-- **Auto-add on blur**: Both Basic Auth and Webhooks sections auto-add entries on blur; keep this UX consistent if you extend behaviour.
-- **Clipboard API**: `BasicAuthSection` uses `navigator.clipboard`; ensure it’s only called in the browser (it already is).
-
----
-
-## 7. Pre-PR Checklist (CLI Flags UI)
-
-- Create/edit instance via dialogs and verify:
-  - Auth pairs are added/removed correctly.
-  - Webhooks are added/removed and persisted.
-  - Advanced flags appear with current values and can be toggled/edited.
-- Confirm that edited flags result in the expected `config` payload going to the backend.
+- Store "off"/empty as `undefined`, not `''` or `[]`, so the saved config stays clean (`changedFlagKeys` treats them as equal anyway).
+- `basePath` is set by the server from the instance key on every save; the UI only shows it.
+- Basic Auth and webhook URL inputs auto-add on blur; keep that consistent.

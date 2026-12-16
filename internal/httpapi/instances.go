@@ -240,6 +240,8 @@ func (h *instanceHandler) routes(w http.ResponseWriter, r *http.Request) {
 		h.lifecycleRoute(w, r, id, "status")
 	case "admin-link":
 		h.adminLink(w, r, id)
+	case "command-preview":
+		h.commandPreview(w, r, id)
 	case "test-connection":
 		h.testConnection(w, r, id)
 	default:
@@ -428,6 +430,29 @@ func isNilDeviceClient(client InstanceDeviceClient) bool {
 	}
 	value := reflect.ValueOf(client)
 	return value.Kind() == reflect.Ptr && value.IsNil()
+}
+
+// commandPreview shows the arguments GOWA starts with, and how an unsaved
+// config in the body would change them. It reads the instance only: the
+// body's config is never stored.
+func (h *instanceHandler) commandPreview(w http.ResponseWriter, r *http.Request, id int64) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	var body struct {
+		Config *string `json:"config"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeValidation(w, "Invalid JSON")
+		return
+	}
+	item, err := h.service.Get(r.Context(), id)
+	if err != nil {
+		h.writeError(w, err, "Failed to get instance", false)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"lines": instances.CommandPreview(item, body.Config)})
 }
 
 func (h *instanceHandler) adminLink(w http.ResponseWriter, r *http.Request, id int64) {

@@ -153,6 +153,13 @@ export interface CliFlags {
   webhookIncludeOutgoing?: boolean;
 }
 
+// One argument GOWA starts with, from the command preview. change marks an
+// argument an unsaved config adds or drops.
+export interface CommandPreviewLine {
+  arg: string;
+  change?: 'added' | 'removed';
+}
+
 export interface InstanceConfig {
   args?: string[];
   env?: Record<string, string>;

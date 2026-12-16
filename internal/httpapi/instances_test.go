@@ -666,3 +666,37 @@ func decodeBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 	}
 	return body
 }
+
+func TestCommandPreview(t *testing.T) {
+	port := 19500
+	instance := instances.Instance{ID: 1, Key: "TESTKEY1", Name: "test-instance", Port: &port, Status: "running", Config: `{"args":["rest"],"flags":{"webhookSecret":"saved-secret"}}`, GOWAVersion: "latest"}
+
+	t.Run("marks draft changes and masks secrets", func(t *testing.T) {
+		service := newFakeInstanceService(instance)
+		body := strings.NewReader(`{"config":"{\"args\":[\"rest\"],\"flags\":{\"webhookSecret\":\"saved-secret\",\"webhookEvents\":[\"message\"]}}"}`)
+		rec := serveInstanceRequest(service, nil, nil, http.MethodPost, "/api/instances/1/command-preview", body)
+		assertStatus(t, rec, http.StatusOK)
+		assertJSON(t, rec, map[string]any{"lines": []any{
+			map[string]any{"arg": "rest"},
+			map[string]any{"arg": "--base-path=/app/TESTKEY1", "change": "added"},
+			map[string]any{"arg": "--webhook-secret=••••••"},
+			map[string]any{"arg": "--webhook-events=message", "change": "added"},
+		}})
+		if strings.Contains(rec.Body.String(), "saved-secret") {
+			t.Fatalf("preview leaked the webhook secret: %s", rec.Body.String())
+		}
+		if service.instance.Config != instance.Config {
+			t.Fatalf("preview changed the stored config to %q", service.instance.Config)
+		}
+	})
+
+	t.Run("rejects other methods", func(t *testing.T) {
+		rec := serveInstanceRequest(newFakeInstanceService(instance), nil, nil, http.MethodGet, "/api/instances/1/command-preview", nil)
+		assertStatus(t, rec, http.StatusMethodNotAllowed)
+	})
+
+	t.Run("rejects invalid JSON", func(t *testing.T) {
+		rec := serveInstanceRequest(newFakeInstanceService(instance), nil, nil, http.MethodPost, "/api/instances/1/command-preview", strings.NewReader(`{"config":`))
+		assertStatus(t, rec, http.StatusBadRequest)
+	})
+}

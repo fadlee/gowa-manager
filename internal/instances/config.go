@@ -121,6 +121,12 @@ func nonEmptyTrimmed(values []string) []string {
 }
 
 func ProcessArgs(config InstanceConfig, port int) []string {
+	return replacePort(configArgs(config), strconv.Itoa(port))
+}
+
+// configArgs is the GOWA command line of a config, with the PORT
+// placeholder still in place.
+func configArgs(config InstanceConfig) []string {
 	args := []string{}
 	switch value := config.Args.(type) {
 	case []string:
@@ -136,8 +142,10 @@ func ProcessArgs(config InstanceConfig, port int) []string {
 			}
 		}
 	}
-	args = append(args, FlagsToArgs(config.Flags)...)
-	portText := strconv.Itoa(port)
+	return append(args, FlagsToArgs(config.Flags)...)
+}
+
+func replacePort(args []string, portText string) []string {
 	for i, arg := range args {
 		args[i] = strings.ReplaceAll(arg, "PORT", portText)
 	}

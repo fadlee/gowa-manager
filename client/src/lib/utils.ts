@@ -22,6 +22,13 @@ export function generatePassword(length: number = 16): string {
   return randomString(length, PASSWORD_CHARS)
 }
 
+// A 32-byte hex secret, as GOWA suggests for --webhook-secret.
+export function generateSecret(): string {
+  const bytes = new Uint8Array(32)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
 const NAME_ADJECTIVES = ["fast", "swift", "bright", "cool", "smart", "quick", "active", "dynamic"]
 const NAME_NOUNS = ["app", "service", "worker", "server", "instance", "process", "handler", "engine"]
 
