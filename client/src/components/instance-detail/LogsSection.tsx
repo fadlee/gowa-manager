@@ -4,7 +4,6 @@ import { AlertCircle, Loader2, RefreshCw, Terminal } from 'lucide-react'
 import { apiClient } from '../../lib/api'
 import type { Instance, InstanceLogEntry } from '../../types'
 import { Alert, AlertDescription, AlertTitle } from '../ui/alert'
-import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card'
 import { cn } from '../../lib/utils'
@@ -28,10 +27,10 @@ const formatTimestamp = (value: string) => {
   }).format(date)
 }
 
-const streamBadgeClass = (entry: InstanceLogEntry) =>
-  entry.stream === 'stderr'
-    ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300'
-    : 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300'
+// Colors for the dark log panel; stderr rows also get a faint red tint so
+// errors stand out while scrolling.
+const streamLabelClass = (entry: InstanceLogEntry) =>
+  entry.stream === 'stderr' ? 'bg-red-500/15 text-red-300' : 'bg-sky-500/15 text-sky-300'
 
 export function LogsSection({ instance }: LogsSectionProps) {
   const logsQuery = useQuery({
@@ -95,14 +94,18 @@ export function LogsSection({ instance }: LogsSectionProps) {
                 {entries.map((entry, index) => (
                   <div
                     key={`${entry.timestamp}-${entry.stream}-${index}`}
-                    className="grid gap-2 border-b border-white/10 px-3 py-2 last:border-b-0 sm:grid-cols-[10rem_5.5rem_minmax(0,1fr)]"
+                    className={cn(
+                      // items-start keeps the label one line tall when the message wraps.
+                      'grid items-start gap-x-3 gap-y-1 border-b border-white/10 px-3 py-1.5 leading-5 last:border-b-0 sm:grid-cols-[9rem_3.75rem_minmax(0,1fr)]',
+                      entry.stream === 'stderr' && 'bg-red-500/5',
+                    )}
                   >
                     <time className="whitespace-nowrap text-gray-400" dateTime={entry.timestamp}>
                       {formatTimestamp(entry.timestamp)}
                     </time>
-                    <Badge variant="outline" className={cn('w-fit uppercase tracking-wide', streamBadgeClass(entry))}>
+                    <span className={cn('w-fit rounded px-1.5 text-[10px] font-semibold uppercase tracking-wide', streamLabelClass(entry))}>
                       {entry.stream}
-                    </Badge>
+                    </span>
                     <pre className="whitespace-pre-wrap break-words text-gray-100">{entry.line}</pre>
                   </div>
                 ))}
