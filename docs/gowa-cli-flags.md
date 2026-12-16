@@ -79,6 +79,20 @@ gowa rest [flags]
 - **Example**: `--webhook-events="message,message.ack,group.participants"`
 - **UI**: "All events / Only selected" toggle under Webhooks; "Only selected" shows events as chips grouped by category, with per-group All/None
 
+#### Webhook Ignore JIDs
+- **Flag**: `--webhook-ignore-jids <string>`
+- **Default**: empty (no chat is ignored)
+- **Description**: Comma-separated chats or senders whose events are not sent to webhooks (config key: `webhookIgnoreJids`, a string array). An entry starting with `@` is a wildcard (`@g.us` all groups, `@s.whatsapp.net` all personal chats, `@lid`); any other entry is an exact JID. Combines with the event filter. Requires a GOWA version that supports the flag.
+- **Example**: `--webhook-ignore-jids="@g.us,628123456789@s.whatsapp.net"`
+- **UI**: "Ignored chats" list under Webhooks, with quick-add buttons for the wildcards
+
+#### Webhook Include Outgoing
+- **Flag**: `--webhook-include-outgoing <true/false>`
+- **Default**: `false`
+- **Description**: Also send messages sent through GOWA's API to webhooks, as `message` events with `is_from_me: true` and `source: "api"` (config key: `webhookIncludeOutgoing`). Only `true` is passed to GOWA, so older GOWA versions keep starting when it is off. Bots that reply to every message must skip `is_from_me: true` events.
+- **Example**: `--webhook-include-outgoing=true`
+- **UI**: Toggle switch under Webhooks
+
 ### System Flags (Not configurable via UI)
 
 #### Port

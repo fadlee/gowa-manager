@@ -23,7 +23,11 @@ type CLIFlags struct {
 	Debug             *bool           `json:"debug,omitempty"`
 	WebhookSecret     string          `json:"webhookSecret,omitempty"`
 	WebhookEvents     []string        `json:"webhookEvents,omitempty"`
-	Raw               map[string]json.RawMessage
+	WebhookIgnoreJids []string        `json:"webhookIgnoreJids,omitempty"`
+	// Only true is passed to GOWA: false is GOWA's default, and leaving the
+	// flag out keeps older GOWA versions, which reject unknown flags, starting.
+	WebhookIncludeOutgoing *bool `json:"webhookIncludeOutgoing,omitempty"`
+	Raw                    map[string]json.RawMessage
 }
 
 type InstanceConfig struct {
@@ -97,7 +101,23 @@ func FlagsToArgs(flags CLIFlags) []string {
 	if len(flags.WebhookEvents) > 0 {
 		args = append(args, "--webhook-events="+strings.Join(flags.WebhookEvents, ","))
 	}
+	if jids := nonEmptyTrimmed(flags.WebhookIgnoreJids); len(jids) > 0 {
+		args = append(args, "--webhook-ignore-jids="+strings.Join(jids, ","))
+	}
+	if flags.WebhookIncludeOutgoing != nil && *flags.WebhookIncludeOutgoing {
+		args = append(args, "--webhook-include-outgoing=true")
+	}
 	return args
+}
+
+func nonEmptyTrimmed(values []string) []string {
+	result := []string{}
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			result = append(result, trimmed)
+		}
+	}
+	return result
 }
 
 func ProcessArgs(config InstanceConfig, port int) []string {
@@ -210,6 +230,8 @@ func flagsFromRaw(raw map[string]json.RawMessage) CLIFlags {
 	_ = json.Unmarshal(raw["debug"], &flags.Debug)
 	_ = json.Unmarshal(raw["webhookSecret"], &flags.WebhookSecret)
 	_ = json.Unmarshal(raw["webhookEvents"], &flags.WebhookEvents)
+	_ = json.Unmarshal(raw["webhookIgnoreJids"], &flags.WebhookIgnoreJids)
+	_ = json.Unmarshal(raw["webhookIncludeOutgoing"], &flags.WebhookIncludeOutgoing)
 	return flags
 }
 
@@ -292,6 +314,12 @@ func mergeFlags(base CLIFlags, user CLIFlags) CLIFlags {
 	if user.WebhookEvents != nil {
 		merged.WebhookEvents = user.WebhookEvents
 	}
+	if user.WebhookIgnoreJids != nil {
+		merged.WebhookIgnoreJids = user.WebhookIgnoreJids
+	}
+	if user.WebhookIncludeOutgoing != nil {
+		merged.WebhookIncludeOutgoing = user.WebhookIncludeOutgoing
+	}
 	return merged
 }
 
@@ -345,6 +373,12 @@ func flagsToRaw(flags CLIFlags) json.RawMessage {
 	}
 	if flags.WebhookEvents != nil {
 		raw["webhookEvents"] = mustMarshal(flags.WebhookEvents)
+	}
+	if flags.WebhookIgnoreJids != nil {
+		raw["webhookIgnoreJids"] = mustMarshal(flags.WebhookIgnoreJids)
+	}
+	if flags.WebhookIncludeOutgoing != nil {
+		raw["webhookIncludeOutgoing"] = mustMarshal(flags.WebhookIncludeOutgoing)
 	}
 	return mustMarshal(raw)
 }

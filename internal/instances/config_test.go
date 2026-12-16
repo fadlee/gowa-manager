@@ -46,20 +46,23 @@ func TestConfigFlagsToArgs(t *testing.T) {
 	accountValidation := false
 	autoMarkRead := true
 	debug := true
+	includeOutgoing := true
 	args := FlagsToArgs(CLIFlags{
 		AccountValidation: &accountValidation,
 		BasicAuth: []BasicAuthPair{
 			{Username: "admin", Password: "secret"},
 			{Username: "api", Password: "key:with:colon"},
 		},
-		OS:            "Chrome",
-		Webhooks:      []string{"https://example.com/a", "https://example.com/b"},
-		AutoMarkRead:  &autoMarkRead,
-		AutoReply:     "hello world",
-		BasePath:      "/app/ABC12345",
-		Debug:         &debug,
-		WebhookSecret: "hook-secret",
-		WebhookEvents: []string{"message", "message.ack"},
+		OS:                     "Chrome",
+		Webhooks:               []string{"https://example.com/a", "https://example.com/b"},
+		AutoMarkRead:           &autoMarkRead,
+		AutoReply:              "hello world",
+		BasePath:               "/app/ABC12345",
+		Debug:                  &debug,
+		WebhookSecret:          "hook-secret",
+		WebhookEvents:          []string{"message", "message.ack"},
+		WebhookIgnoreJids:      []string{"@g.us", " 628123456789@s.whatsapp.net ", ""},
+		WebhookIncludeOutgoing: &includeOutgoing,
 	})
 
 	want := []string{
@@ -75,9 +78,23 @@ func TestConfigFlagsToArgs(t *testing.T) {
 		"--debug=true",
 		"--webhook-secret=hook-secret",
 		"--webhook-events=message,message.ack",
+		"--webhook-ignore-jids=@g.us,628123456789@s.whatsapp.net",
+		"--webhook-include-outgoing=true",
 	}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("FlagsToArgs = %#v, want %#v", args, want)
+	}
+}
+
+func TestConfigFlagsToArgsOmitsDefaultWebhookFilters(t *testing.T) {
+	includeOutgoing := false
+	args := FlagsToArgs(CLIFlags{
+		WebhookIgnoreJids:      []string{"", "  "},
+		WebhookIncludeOutgoing: &includeOutgoing,
+	})
+
+	if len(args) != 0 {
+		t.Fatalf("FlagsToArgs = %#v, want no args", args)
 	}
 }
 
@@ -281,5 +298,24 @@ func assertJSONEqual(t *testing.T, got string, want string) {
 	}
 	if !reflect.DeepEqual(gotValue, wantValue) {
 		t.Fatalf("JSON = %#v, want %#v", gotValue, wantValue)
+	}
+}
+
+func TestConfigProcessArgsReadsWebhookFiltersFromStoredJSON(t *testing.T) {
+	config := ParseConfig(`{"args":["rest"],"flags":{"webhookEvents":["message"],"webhookIgnoreJids":["@g.us"],"webhookIncludeOutgoing":true}}`)
+
+	args := ProcessArgs(config, 3000)
+
+	want := []string{
+		"rest",
+		"--webhook-events=message",
+		"--webhook-ignore-jids=@g.us",
+		"--webhook-include-outgoing=true",
+	}
+	if !reflect.DeepEqual(args, want) {
+		t.Fatalf("ProcessArgs = %#v, want %#v", args, want)
+	}
+	if roundTrip := ProcessArgs(ParseConfig(configToJSON(config)), 3000); !reflect.DeepEqual(roundTrip, want) {
+		t.Fatalf("ProcessArgs after round trip = %#v, want %#v", roundTrip, want)
 	}
 }

@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { X, Plus, Info } from 'lucide-react'
+import { X, Plus, Info, AlertTriangle } from 'lucide-react'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Switch } from '../ui/switch'
 import type { CliFlags } from '../../types'
 import { WebhookEventsPicker } from './WebhookEventsPicker'
+import { WebhookIgnoreJidsInput } from './WebhookIgnoreJidsInput'
 
 interface WebhooksSectionProps {
   flags: CliFlags
@@ -157,6 +158,37 @@ export function WebhooksSection({ flags, updateFlag, updateFlags }: WebhooksSect
         onChange={(events) => updateFlag('webhookEvents', events)}
         hasActiveWebhook={(flags.webhooks || []).some((webhook) => !isWebhookDisabled(webhook))}
       />
+
+      <WebhookIgnoreJidsInput
+        value={flags.webhookIgnoreJids}
+        onChange={(jids) => updateFlag('webhookIgnoreJids', jids)}
+      />
+
+      <div className="space-y-2">
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-0.5">
+            <label htmlFor="webhook-include-outgoing" className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              Include messages sent through the API
+            </label>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Messages your app sends with GOWA's send endpoints also arrive as <code className="font-mono">message</code> events,
+              marked <code className="font-mono">is_from_me: true</code> and <code className="font-mono">source: "api"</code>.
+              Messages sent from the phone always arrive.
+            </p>
+          </div>
+          <Switch
+            id="webhook-include-outgoing"
+            checked={flags.webhookIncludeOutgoing ?? false}
+            onCheckedChange={(checked) => updateFlag('webhookIncludeOutgoing', checked || undefined)}
+          />
+        </div>
+        {flags.webhookIncludeOutgoing && (
+          <p className="flex gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            A bot that replies to every message must skip events with is_from_me: true, or it will reply to its own messages.
+          </p>
+        )}
+      </div>
     </div>
   )
 }

@@ -149,6 +149,8 @@ export interface CliFlags {
   debug?: boolean;
   webhookSecret?: string;
   webhookEvents?: string[];
+  webhookIgnoreJids?: string[];
+  webhookIncludeOutgoing?: boolean;
 }
 
 export interface InstanceConfig {
