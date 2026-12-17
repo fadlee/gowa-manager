@@ -57,3 +57,30 @@ var authTablesSQL = []string{
   value TEXT NOT NULL
 );`,
 }
+
+// resourceAnalyticsTablesSQL stores resource usage samples for the analytics
+// feature: raw samples for a short window, and hourly rollups for longer
+// ranges. Timestamps are Unix seconds. Rows go away with their instance.
+var resourceAnalyticsTablesSQL = []string{
+	`CREATE TABLE IF NOT EXISTS resource_samples (
+  instance_id INTEGER NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+  ts INTEGER NOT NULL,
+  cpu_percent REAL NOT NULL,
+  memory_mb REAL NOT NULL,
+  disk_mb REAL
+);`,
+	`CREATE INDEX IF NOT EXISTS idx_resource_samples_instance_ts ON resource_samples(instance_id, ts);`,
+	`CREATE INDEX IF NOT EXISTS idx_resource_samples_ts ON resource_samples(ts);`,
+	`CREATE TABLE IF NOT EXISTS resource_rollups_hourly (
+  instance_id INTEGER NOT NULL REFERENCES instances(id) ON DELETE CASCADE,
+  hour INTEGER NOT NULL,
+  cpu_avg REAL NOT NULL,
+  cpu_max REAL NOT NULL,
+  memory_avg REAL NOT NULL,
+  memory_max REAL NOT NULL,
+  disk_max REAL,
+  samples INTEGER NOT NULL,
+  PRIMARY KEY (instance_id, hour)
+);`,
+	`CREATE INDEX IF NOT EXISTS idx_resource_rollups_hour ON resource_rollups_hourly(hour);`,
+}

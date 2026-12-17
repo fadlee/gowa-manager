@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { LayoutDashboard, LayoutPanelTop, Moon, Play, Plus, QrCode, RotateCcw, ScrollText, Search, Square, Table2, UserCircle, Users } from 'lucide-react'
+import { LayoutDashboard, LayoutPanelTop, Moon, Play, Plus, QrCode, RotateCcw, ScrollText, Search, Settings, Square, Table2, UserCircle, Users } from 'lucide-react'
 import { apiClient } from '../lib/api'
 import { cn } from '../lib/utils'
 import { useTheme } from '../lib/theme'
@@ -61,6 +61,7 @@ export function CommandPalette({ open, onOpenChange, isSuperadmin }: CommandPale
     list.push({ id: 'table', label: 'Table view', hint: 'Go to', icon: Table2, run: () => navigate('/?view=table') })
     list.push({ id: 'account', label: 'My account', hint: 'Go to', icon: UserCircle, run: () => navigate('/account') })
     if (isSuperadmin) list.push({ id: 'users', label: 'Users', hint: 'Go to', icon: Users, run: () => navigate('/users') })
+    if (isSuperadmin) list.push({ id: 'settings', label: 'Settings', hint: 'Go to', icon: Settings, run: () => navigate('/settings') })
     list.push({ id: 'theme', label: 'Toggle dark mode', hint: 'Appearance', icon: Moon, run: toggleTheme })
     return list
   // statuses.byId is rebuilt every render; statuses.data is the stable source.

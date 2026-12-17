@@ -35,6 +35,7 @@ curl -H "Authorization: Bearer gowa_xxx" http://localhost:3000/api/instances
 | GET | `/api/instances/{id}/status` | Status, PID, port, uptime (seconds), resources, devices, and `running_version` (the GOWA version the process runs, with `latest` resolved to a number). |
 | GET | `/api/instances/{id}/devices` | WhatsApp devices. `count` and `connected` cover only logged-in devices; `total` and `devices` include slots added in GOWA that are not paired yet. |
 | GET | `/api/instances/{id}/logs?tail=200` | Recent stdout/stderr lines. |
+| GET | `/api/instances/{id}/resource-history?range=24h` | CPU, memory and disk usage over time. `range` is `1h`, `6h`, `24h` (default), `7d` or `30d`. Returns `points` (`t` in Unix seconds, `cpuAvg`, `cpuMax`, `memoryAvg`, `memoryMax`, `diskMB`), a `summary`, and `resolution`: `raw` when the range fits in the raw retention, otherwise `hourly`. |
 | GET | `/api/instances/{id}/files?path=<dir>` | List files in the instance folder (read-only). |
 | GET | `/api/instances/{id}/files/preview?path=<file>` | Preview a file. |
 | GET | `/api/instances/{id}/files/download?path=<file>` | Download a file. |
@@ -74,6 +75,8 @@ curl -X POST http://localhost:3000/api/instances \
 | GET | `/api/system/auto-update/status` | GOWA auto-update status. |
 | POST | `/api/system/auto-update/check` | Check for GOWA updates now. |
 | GET | `/api/system/auto-update/instances` | Auto-update state per instance. |
+| GET | `/api/system/analytics/settings` | Resource analytics settings: `enabled`, `sampleIntervalSeconds` (10–300), `rawRetentionHours` (1–168), `rollupRetentionDays` (1–365). |
+| PUT | `/api/system/analytics/settings` | Save resource analytics settings (superadmin only, same body as above). Takes effect at once. |
 
 ## Account (session or Basic only, not API keys)
 

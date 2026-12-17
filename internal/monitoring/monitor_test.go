@@ -123,3 +123,46 @@ func (f *fakeSampler) DiskUsageMB(_ context.Context, _ string) (float64, error) 
 	f.diskCalls++
 	return f.diskMB, f.diskErr
 }
+
+func TestMonitorCPUUsesDeltaBetweenSamples(t *testing.T) {
+	now := time.Unix(100, 0)
+	sampler := &fakeSampler{processes: map[int]ProcessSample{10: {PID: 10, CPUPercent: 7, CPUSeconds: 50, HasCPUTime: true}}}
+	m := New(MonitorOptions{Sampler: sampler, Now: func() time.Time { return now }})
+	setCPU := func(seconds float64) {
+		sampler.mu.Lock()
+		p := sampler.processes[10]
+		p.CPUSeconds = seconds
+		sampler.processes[10] = p
+		sampler.mu.Unlock()
+	}
+
+	// First sample: no baseline yet, so the lifetime average is used.
+	res, _ := m.Resources(context.Background(), 1, 10, "")
+	if res.CPUPercent != 7 {
+		t.Fatalf("first sample cpu = %v, want lifetime average 7", res.CPUPercent)
+	}
+
+	// 10s later the process used 5s of CPU: 50%.
+	now = now.Add(10 * time.Second)
+	setCPU(55)
+	res, _ = m.Resources(context.Background(), 1, 10, "")
+	if res.CPUPercent != 50 {
+		t.Fatalf("delta cpu = %v, want 50", res.CPUPercent)
+	}
+
+	// A sample inside the minimum window reuses the last value.
+	now = now.Add(100 * time.Millisecond)
+	setCPU(55.1)
+	res, _ = m.Resources(context.Background(), 1, 10, "")
+	if res.CPUPercent != 50 {
+		t.Fatalf("short-window cpu = %v, want previous 50", res.CPUPercent)
+	}
+
+	// CPU time going backwards means the PID was reused: start over.
+	now = now.Add(10 * time.Second)
+	setCPU(1)
+	res, _ = m.Resources(context.Background(), 1, 10, "")
+	if res.CPUPercent != 7 {
+		t.Fatalf("reused pid cpu = %v, want lifetime average 7", res.CPUPercent)
+	}
+}

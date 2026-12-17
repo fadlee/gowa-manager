@@ -19,6 +19,9 @@ import type {
   CreateUserRequest,
   UpdateUserRequest,
   AppVersionResponse,
+  AnalyticsSettings,
+  ResourceHistory,
+  ResourceRange,
 } from '../types';
 
 const API_BASE = '/api';
@@ -228,6 +231,22 @@ class ApiClient {
 
   async getInstanceLogs(id: number, tail: number = 200): Promise<InstanceLogsResponse> {
     return this.request<InstanceLogsResponse>(`/instances/${id}/logs?tail=${tail}`);
+  }
+
+  async getResourceHistory(id: number, range: ResourceRange): Promise<ResourceHistory> {
+    return this.request<ResourceHistory>(`/instances/${id}/resource-history?range=${range}`);
+  }
+
+  // Resource analytics settings
+  async getAnalyticsSettings(): Promise<AnalyticsSettings> {
+    return this.request<AnalyticsSettings>('/system/analytics/settings');
+  }
+
+  async updateAnalyticsSettings(settings: AnalyticsSettings): Promise<AnalyticsSettings> {
+    return this.request<AnalyticsSettings>('/system/analytics/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
   }
 
   getInstanceFileDownloadUrl(id: number, path: string): string {

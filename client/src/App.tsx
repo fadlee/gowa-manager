@@ -6,6 +6,7 @@ import { LoginPage, SetupPage } from './components/LoginPage'
 import { WorkspacePage } from './pages/WorkspacePage'
 import { AccountPage } from './pages/AccountPage'
 import { UsersPage } from './pages/UsersPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { Toaster } from './components/ui/toaster'
 import { BellRing, MessagesSquare, Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -137,6 +138,7 @@ function App() {
         <Route path="/instances/:id" element={<WorkspacePage />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/users" element={isSuperadmin ? <UsersPage /> : <Navigate to="/" replace />} />
+        <Route path="/settings" element={isSuperadmin ? <SettingsPage /> : <Navigate to="/" replace />} />
       </Routes>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isSuperadmin={isSuperadmin} />

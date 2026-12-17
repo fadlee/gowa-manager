@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { LogOut, Moon, Rows3, Sun, UserCircle, Users } from 'lucide-react'
+import { LogOut, Moon, Rows3, Settings, Sun, UserCircle, Users } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { useTheme } from '../lib/theme'
 import { usePreferences } from '../lib/preferences'
@@ -74,6 +74,11 @@ export function UserMenu({ user, onLogout }: { user: User | null; onLogout: () =
           {isSuperadmin && (
             <Link role="menuitem" to="/users" onClick={() => setOpen(false)} className={itemClass}>
               <Users className="h-4 w-4" />Users
+            </Link>
+          )}
+          {isSuperadmin && (
+            <Link role="menuitem" to="/settings" onClick={() => setOpen(false)} className={itemClass}>
+              <Settings className="h-4 w-4" />Settings
             </Link>
           )}
           <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-3 py-2 text-sm text-gray-700 dark:border-gray-800 dark:text-gray-200">

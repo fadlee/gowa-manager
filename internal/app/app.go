@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fadlee/gowa-manager/internal/analytics"
 	"github.com/fadlee/gowa-manager/internal/auth"
 	"github.com/fadlee/gowa-manager/internal/buildinfo"
 	"github.com/fadlee/gowa-manager/internal/config"
@@ -365,6 +366,13 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 	lifecycleCallbacks.lifecycle = lifecycle
 	instanceService := instances.NewService(repo, filesystem, portAllocator, appServiceLifecycle{service: lifecycle}, instances.WithDeviceCacheCleaner(deviceClient), instances.WithMonitorCacheCleaner(processMonitor), instances.WithLogsCleaner(logStore))
 
+	// Resource analytics: samples running instances in the background and
+	// serves usage history. Started/stopped with the other schedulers.
+	resourceAnalytics, err := analytics.New(ctx, analytics.Options{DB: opts.DB.SQL, Source: analyticsSource{repo: repo, lifecycle: lifecycle}, Logger: opts.Logger})
+	if err != nil {
+		return httpapi.Dependencies{}, fmt.Errorf("initialize analytics: %w", err)
+	}
+
 	// Build the auto-update scheduler service. It is wired into deps.AutoUpdate
 	// so the HTTP /api/system/auto-update/* routes surface real status, and
 	// started/stopped by the lifecycle orchestrator (buildDefaultSchedulers).
@@ -411,6 +419,7 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 		ConnectionTester:    instances.NewConnectionTester(instances.ConnectionTesterOptions{}),
 		AdminLinkIssuer:     httpapi.NewMagicAdminLinkIssuer(magicAuth),
 		InstanceLogs:        logStore,
+		Analytics:           resourceAnalytics,
 		System:              system.NewSystemService(repo, opts.DataDir, buildinfo.Version),
 		PortAllocator:       portAllocator,
 		PortChecker:         appPortChecker{},
@@ -572,6 +581,7 @@ func (noopSchedulers) Stop()                       {}
 type defaultSchedulers struct {
 	cleanupRunner *scheduler.Runner
 	autoUpdate    *scheduler.AutoUpdate
+	analytics     *analytics.Service
 	interval      time.Duration
 	startCtx      context.Context
 	mu            sync.Mutex
@@ -589,6 +599,9 @@ func (d *defaultSchedulers) Start(ctx context.Context) error {
 	if d.autoUpdate != nil {
 		d.autoUpdate.Start(ctx, d.interval)
 	}
+	if d.analytics != nil {
+		d.analytics.Start(ctx)
+	}
 	d.started = true
 	return nil
 }
@@ -603,6 +616,9 @@ func (d *defaultSchedulers) Stop() {
 	d.cleanupRunner.Stop()
 	if d.autoUpdate != nil {
 		d.autoUpdate.Stop()
+	}
+	if d.analytics != nil {
+		d.analytics.Stop()
 	}
 }
 
@@ -662,9 +678,12 @@ func buildDefaultSchedulers(interval time.Duration) func(context.Context, httpap
 			})
 		}
 
+		resourceAnalytics, _ := deps.Analytics.(*analytics.Service)
+
 		return &defaultSchedulers{
 			cleanupRunner: cleanupRunner,
 			autoUpdate:    autoUpdate,
+			analytics:     resourceAnalytics,
 			interval:      interval,
 		}, nil
 	}
@@ -805,4 +824,31 @@ func ResetPassword(ctx context.Context, dataDir, username, password string) (str
 		return "", err
 	}
 	return password, nil
+}
+
+// analyticsSource reports the resource usage of every running instance to
+// the analytics collector, using the same lifecycle status the UI polls.
+type analyticsSource struct {
+	repo      instances.Repository
+	lifecycle *instances.LifecycleService
+}
+
+func (a analyticsSource) Samples(ctx context.Context) ([]analytics.InstanceSample, error) {
+	items, err := a.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	samples := make([]analytics.InstanceSample, 0, len(items))
+	for _, item := range items {
+		if err := ctx.Err(); err != nil {
+			return samples, err
+		}
+		status, err := a.lifecycle.Status(ctx, item.ID)
+		if err != nil || status.Resources == nil {
+			continue
+		}
+		res := status.Resources
+		samples = append(samples, analytics.InstanceSample{InstanceID: item.ID, CPUPercent: res.CPUPercent, MemoryMB: res.MemoryMB, DiskMB: res.DiskMB})
+	}
+	return samples, nil
 }

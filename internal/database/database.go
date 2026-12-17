@@ -69,6 +69,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			return err
 		}
 	}
+	for _, stmt := range resourceAnalyticsTablesSQL {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
 	columns, err := instanceColumns(ctx, tx)
 	if err != nil {
 		return err

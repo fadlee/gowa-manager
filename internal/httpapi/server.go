@@ -41,6 +41,8 @@ type Dependencies struct {
 	VersionInstaller  VersionInstaller
 	Readiness         ReadinessProbe
 	InstanceLogs      InstanceLogReader
+	// Analytics backs resource usage history and its settings. Optional.
+	Analytics AnalyticsService
 	// InstanceDirResolver resolves an instance ID to its on-disk directory.
 	// Optional: required by the read-only instance file manager routes and also
 	// used by the app layer to wire the cleanup scheduler. Defined locally to
@@ -90,6 +92,9 @@ func New(deps Dependencies) http.Handler {
 	}
 	if deps.Versions != nil {
 		registerVersionRoutes(protectedMux, deps)
+	}
+	if deps.Analytics != nil {
+		registerAnalyticsRoutes(protectedMux, deps.Analytics)
 	}
 	protectedHandler := http.Handler(protectedMux)
 	if deps.Users != nil {

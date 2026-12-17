@@ -10,6 +10,7 @@ import { ApiSection } from '../instance-detail/ApiSection'
 import { SettingsSection } from '../instance-detail/SettingsSection'
 import { FilesSection } from '../instance-detail/FilesSection'
 import { LogsSection } from '../instance-detail/LogsSection'
+import { AnalyticsSection } from '../instance-detail/AnalyticsSection'
 import { BasicAuthBadge, BasicAuthWarning } from '../BasicAuthRequirement'
 import { ConfirmDialog, StatusPill } from './primitives'
 import { formatUptime, versionLabel, versionTitle, type InstanceRowData } from './model'
@@ -19,6 +20,7 @@ import { InstanceNameEditor } from './InstanceNameEditor'
 
 export const DETAIL_TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'analytics', label: 'Analytics' },
   { id: 'login', label: 'WhatsApp login' },
   { id: 'admin', label: 'GOWA admin' },
   { id: 'logs', label: 'Logs' },
@@ -164,6 +166,7 @@ export function InstanceDetailPanel({ row, tab, pending, onTabChange, onAction, 
             </Button>
           </div>
         )}
+        {tab === 'analytics' && <AnalyticsSection instance={instance} />}
         {tab === 'logs' && <LogsSection instance={instance} />}
         {tab === 'api' && <ApiSection instance={instance} />}
         {tab === 'files' && <FilesSection instance={instance} />}

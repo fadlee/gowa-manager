@@ -21,8 +21,14 @@ type Sample struct {
 }
 
 type ProcessSample struct {
-	PID           int
-	CPUPercent    float64
+	PID int
+	// CPUPercent is the CPU usage averaged over the process lifetime. It is
+	// only used until a second sample allows a delta over CPUSeconds.
+	CPUPercent float64
+	// CPUSeconds is the cumulative user+system CPU time. HasCPUTime reports
+	// whether the sampler filled it in.
+	CPUSeconds    float64
+	HasCPUTime    bool
 	MemoryMB      float64
 	MemoryPercent float64
 	Children      []int
@@ -57,7 +63,24 @@ type Monitor struct {
 
 	mu    sync.Mutex
 	disks map[int64]diskEntry
+	cpu   map[int]cpuMark
 }
+
+// cpuMark is the CPU-time baseline of one PID, used to turn cumulative CPU
+// time into current usage between two samples.
+type cpuMark struct {
+	seconds float64
+	at      time.Time
+	percent float64
+}
+
+// minCPUWindow is the shortest wall-clock window used for a CPU delta. A
+// caller that samples sooner (such as a UI poll right after the analytics
+// collector) gets the last computed value instead of a noisy one.
+const minCPUWindow = time.Second
+
+// staleCPUMark drops baselines of PIDs that have not been sampled for a while.
+const staleCPUMark = time.Hour
 
 type diskEntry struct {
 	value float64
@@ -79,7 +102,7 @@ func New(opts MonitorOptions) *Monitor {
 	if now == nil {
 		now = time.Now
 	}
-	return &Monitor{sampler: sampler, history: NewHistory(opts.HistoryLimit), ttl: ttl, now: now, disks: map[int64]diskEntry{}}
+	return &Monitor{sampler: sampler, history: NewHistory(opts.HistoryLimit), ttl: ttl, now: now, disks: map[int64]diskEntry{}, cpu: map[int]cpuMark{}}
 }
 
 func (m *Monitor) Resources(ctx context.Context, instanceID int64, pid int, dataDir string) (Resources, bool) {
@@ -90,6 +113,7 @@ func (m *Monitor) Resources(ctx context.Context, instanceID int64, pid int, data
 	if err != nil {
 		return Resources{}, false
 	}
+	m.pruneCPUMarks()
 	sample := Sample{CPUPercent: agg.CPUPercent, MemoryMB: agg.MemoryMB, MemoryPercent: agg.MemoryPercent, At: m.now()}
 	m.history.Record(instanceID, sample)
 	avg := m.history.Average(instanceID)
@@ -116,6 +140,7 @@ func (m *Monitor) processTree(ctx context.Context, pid int, seen map[int]bool) (
 	if err != nil {
 		return ProcessSample{}, err
 	}
+	root.CPUPercent = m.currentCPU(root)
 	for _, childPID := range root.Children {
 		child, err := m.processTree(ctx, childPID, seen)
 		if err != nil {
@@ -129,6 +154,41 @@ func (m *Monitor) processTree(ctx context.Context, pid int, seen map[int]bool) (
 		root.MemoryPercent += child.MemoryPercent
 	}
 	return root, nil
+}
+
+// currentCPU returns the CPU usage of one process since its previous sample.
+// Without a usable previous sample it falls back to the lifetime average.
+func (m *Monitor) currentCPU(sample ProcessSample) float64 {
+	if !sample.HasCPUTime {
+		return sample.CPUPercent
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prev, ok := m.cpu[sample.PID]
+	if ok && sample.CPUSeconds >= prev.seconds {
+		elapsed := now.Sub(prev.at)
+		if elapsed < minCPUWindow {
+			return prev.percent
+		}
+		percent := (sample.CPUSeconds - prev.seconds) / elapsed.Seconds() * 100
+		m.cpu[sample.PID] = cpuMark{seconds: sample.CPUSeconds, at: now, percent: percent}
+		return percent
+	}
+	// First sample, or the PID was reused by a new process.
+	m.cpu[sample.PID] = cpuMark{seconds: sample.CPUSeconds, at: now, percent: sample.CPUPercent}
+	return sample.CPUPercent
+}
+
+func (m *Monitor) pruneCPUMarks() {
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for pid, mark := range m.cpu {
+		if now.Sub(mark.at) > staleCPUMark {
+			delete(m.cpu, pid)
+		}
+	}
 }
 
 func (m *Monitor) disk(ctx context.Context, instanceID int64, dataDir string) *float64 {
@@ -164,6 +224,10 @@ func (GopsutilSampler) Process(ctx context.Context, pid int) (ProcessSample, err
 	if err != nil {
 		return ProcessSample{}, ErrProcessNotFound
 	}
+	times, err := p.TimesWithContext(ctx)
+	if err != nil {
+		return ProcessSample{}, ErrProcessNotFound
+	}
 	memInfo, err := p.MemoryInfoWithContext(ctx)
 	if err != nil {
 		return ProcessSample{}, ErrProcessNotFound
@@ -180,7 +244,7 @@ func (GopsutilSampler) Process(ctx context.Context, pid int) (ProcessSample, err
 	for _, child := range children {
 		childPIDs = append(childPIDs, int(child.Pid))
 	}
-	return ProcessSample{PID: pid, CPUPercent: cpu, MemoryMB: float64(memInfo.RSS) / 1024 / 1024, MemoryPercent: float64(memPercent), Children: childPIDs}, nil
+	return ProcessSample{PID: pid, CPUPercent: cpu, CPUSeconds: times.User + times.System, HasCPUTime: true, MemoryMB: float64(memInfo.RSS) / 1024 / 1024, MemoryPercent: float64(memPercent), Children: childPIDs}, nil
 }
 
 func (GopsutilSampler) DiskUsageMB(ctx context.Context, dir string) (float64, error) {

@@ -231,3 +231,42 @@ export interface AppVersionResponse {
   frontendHash?: string;
   bootId: string;
 }
+
+// Resource analytics
+export interface AnalyticsSettings {
+  enabled: boolean;
+  sampleIntervalSeconds: number;
+  rawRetentionHours: number;
+  rollupRetentionDays: number;
+}
+
+export type ResourceRange = '1h' | '6h' | '24h' | '7d' | '30d';
+
+export interface ResourcePoint {
+  /** Bucket start, Unix seconds. */
+  t: number;
+  cpuAvg: number;
+  cpuMax: number;
+  memoryAvg: number;
+  memoryMax: number;
+  diskMB?: number;
+}
+
+export interface ResourceSummary {
+  cpuAvg: number;
+  cpuMax: number;
+  memoryAvg: number;
+  memoryMax: number;
+  diskMB?: number;
+  samples: number;
+}
+
+export interface ResourceHistory {
+  range: ResourceRange;
+  resolution: 'raw' | 'hourly';
+  bucketSeconds: number;
+  from: number;
+  to: number;
+  points: ResourcePoint[];
+  summary?: ResourceSummary;
+}

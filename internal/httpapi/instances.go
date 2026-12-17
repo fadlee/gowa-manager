@@ -123,7 +123,7 @@ func registerInstanceRoutes(mux *http.ServeMux, deps Dependencies) {
 	if connection == nil {
 		connection = instances.NewConnectionTester(instances.ConnectionTesterOptions{})
 	}
-	h := &instanceHandler{service: deps.Instances, lifecycle: deps.InstanceLifecycle, devices: deps.DeviceClient, connection: connection, adminLinks: deps.AdminLinkIssuer, dirResolver: deps.InstanceDirResolver, logReader: deps.InstanceLogs}
+	h := &instanceHandler{service: deps.Instances, lifecycle: deps.InstanceLifecycle, devices: deps.DeviceClient, connection: connection, adminLinks: deps.AdminLinkIssuer, dirResolver: deps.InstanceDirResolver, logReader: deps.InstanceLogs, analytics: deps.Analytics}
 	mux.HandleFunc("/api/instances", h.collection)
 	mux.HandleFunc("/api/instances/", h.routes)
 }
@@ -136,6 +136,7 @@ type instanceHandler struct {
 	adminLinks  AdminLinkIssuer
 	dirResolver InstanceDirResolver
 	logReader   InstanceLogReader
+	analytics   AnalyticsService
 }
 
 func (h *instanceHandler) collection(w http.ResponseWriter, r *http.Request) {
@@ -226,6 +227,8 @@ func (h *instanceHandler) routes(w http.ResponseWriter, r *http.Request) {
 		}
 	case "logs":
 		h.logs(w, r, id)
+	case "resource-history":
+		h.resourceHistory(w, r, id)
 	case "reset-data":
 		h.resetData(w, r, id)
 	case "start":
