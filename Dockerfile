@@ -35,7 +35,7 @@ RUN cd client && bun run build
 # ---------------------------------------------------------------------------
 # Stage 2: Go builder
 # ---------------------------------------------------------------------------
-FROM golang:1.24-alpine AS builder
+FROM golang:1.26-alpine AS builder
 
 WORKDIR /app
 

@@ -53,6 +53,8 @@ func PrepareForwardHeaders(originalHeaders http.Header, instance instances.Insta
 		out.Set("X-Forwarded-Host", "localhost")
 	}
 
+	removeManagerCookie(out)
+
 	// Remove Host and hop-by-hop headers.
 	out.Del("Host")
 	for _, h := range hopByHopHeaders {
@@ -71,6 +73,28 @@ func PrepareForwardHeaders(originalHeaders http.Header, instance instances.Insta
 	}
 
 	return out
+}
+
+// removeManagerCookie drops the manager's own session cookie, which browsers
+// send along to /app/ paths. An instance must never receive it: whoever has
+// it is logged in to the manager.
+func removeManagerCookie(headers http.Header) {
+	lines := headers.Values("Cookie")
+	if len(lines) == 0 {
+		return
+	}
+	var kept []string
+	for _, pair := range strings.Split(strings.Join(lines, ";"), ";") {
+		pair = strings.TrimSpace(pair)
+		name, _, _ := strings.Cut(pair, "=")
+		if pair != "" && strings.TrimSpace(name) != auth.SessionCookieName {
+			kept = append(kept, pair)
+		}
+	}
+	headers.Del("Cookie")
+	if len(kept) > 0 {
+		headers.Set("Cookie", strings.Join(kept, "; "))
+	}
 }
 
 // RewriteBrowserSource makes a browser request that came from the

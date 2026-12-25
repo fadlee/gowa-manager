@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -94,6 +95,9 @@ type LifecycleService struct {
 
 	versionsMu      sync.Mutex
 	runningVersions map[int64]string
+
+	gate    *shutdownGate
+	crashes *crashTracker
 }
 
 type logWriterPair struct {
@@ -128,10 +132,26 @@ func NewLifecycleService(opts LifecycleOptions) *LifecycleService {
 	if monitorTimeout <= 0 {
 		monitorTimeout = 200 * time.Millisecond
 	}
-	return &LifecycleService{repo: opts.Repository, fs: opts.Filesystem, ports: opts.PortAllocator, checker: opts.PortChecker, versions: opts.VersionResolver, supervisor: opts.Supervisor, cache: opts.DeviceCache, monitor: opts.Monitor, logs: opts.Logs, logger: opts.Logger, monitorTimeout: monitorTimeout, now: now, sleep: sleep, startMu: make(map[int64]*startLock), logWriters: make(map[int64]logWriterPair), runningVersions: make(map[int64]string)}
+	return &LifecycleService{repo: opts.Repository, fs: opts.Filesystem, ports: opts.PortAllocator, checker: opts.PortChecker, versions: opts.VersionResolver, supervisor: opts.Supervisor, cache: opts.DeviceCache, monitor: opts.Monitor, logs: opts.Logs, logger: opts.Logger, monitorTimeout: monitorTimeout, now: now, sleep: sleep, startMu: make(map[int64]*startLock), logWriters: make(map[int64]logWriterPair), runningVersions: make(map[int64]string), gate: newShutdownGate(), crashes: newCrashTracker()}
 }
 
+// Start, Stop, Kill and Restart run to completion even when the caller goes
+// away: a closed browser tab must not leave an instance half stopped, or its
+// saved status out of step with the process.
+
 func (s *LifecycleService) Start(ctx context.Context, id int64) (LifecycleStatus, error) {
+	return s.start(context.WithoutCancel(ctx), id, false)
+}
+
+func (s *LifecycleService) start(ctx context.Context, id int64, automatic bool) (LifecycleStatus, error) {
+	if !s.gate.enter() {
+		return LifecycleStatus{}, ErrShuttingDown
+	}
+	defer s.gate.leave()
+	return s.startLocked(ctx, id, automatic)
+}
+
+func (s *LifecycleService) startLocked(ctx context.Context, id int64, automatic bool) (LifecycleStatus, error) {
 	startMu := s.acquireStartLock(id)
 	startMu.mu.Lock()
 	defer s.releaseStartLock(id, startMu)
@@ -157,7 +177,7 @@ func (s *LifecycleService) Start(ctx context.Context, id int64) (LifecycleStatus
 		return LifecycleStatus{}, s.persistFailed(ctx, id, err)
 	}
 	config := ParseConfig(instance.Config)
-	startConfig := supervisor.StartConfig{InstanceID: id, Path: path, Args: ProcessArgs(config, port), Env: ParseEnvironmentVars(config, port, map[string]string{"GOWA_DATA_DIR": dir}), Dir: dir, StartedAt: s.now()}
+	startConfig := supervisor.StartConfig{InstanceID: id, Path: path, Args: ProcessArgs(config, port), Env: ParseEnvironmentVars(config, port, map[string]string{"GOWA_DATA_DIR": dir}), Dir: dir, StartedAt: s.now(), Ready: s.waitUntilListening(port)}
 	if s.logs != nil {
 		stdout := instancelogs.NewLineWriter(s.logs, id, instancelogs.StreamStdout, s.now)
 		stderr := instancelogs.NewLineWriter(s.logs, id, instancelogs.StreamStderr, s.now)
@@ -168,9 +188,17 @@ func (s *LifecycleService) Start(ctx context.Context, id int64) (LifecycleStatus
 	snapshot, err := s.supervisor.Start(ctx, startConfig)
 	if err != nil {
 		s.flushLogWriters(id)
+		if errors.Is(err, supervisor.ErrProcessExited) {
+			return LifecycleStatus{}, s.exitedWhileStarting(ctx, id)
+		}
 		return LifecycleStatus{}, s.persistFailed(ctx, id, err)
 	}
 	s.setRunningVersion(id, versionFromBinaryPath(path))
+	s.crashes.started(id, snapshot, automatic)
+	if current, ok := s.supervisor.Status(id); !ok || current.PID != snapshot.PID || current.State != supervisor.StateRunning {
+		// Stopped or crashed again already; that outcome is saved.
+		return s.Status(ctx, id)
+	}
 	if _, err := s.repo.UpdateStatus(ctx, id, "running", nil); err != nil {
 		return LifecycleStatus{}, err
 	}
@@ -180,21 +208,41 @@ func (s *LifecycleService) Start(ctx context.Context, id int64) (LifecycleStatus
 }
 
 func (s *LifecycleService) Stop(ctx context.Context, id int64) (LifecycleStatus, error) {
-	return s.stopWith(ctx, id, false)
+	return s.stop(context.WithoutCancel(ctx), id, false)
 }
 
 func (s *LifecycleService) Kill(ctx context.Context, id int64) (LifecycleStatus, error) {
-	return s.stopWith(ctx, id, true)
+	return s.stop(context.WithoutCancel(ctx), id, true)
+}
+
+func (s *LifecycleService) stop(ctx context.Context, id int64, force bool) (LifecycleStatus, error) {
+	if !s.gate.enter() {
+		return LifecycleStatus{}, ErrShuttingDown
+	}
+	defer s.gate.leave()
+	return s.stopWith(ctx, id, force)
 }
 
 func (s *LifecycleService) Restart(ctx context.Context, id int64) (LifecycleStatus, error) {
-	if _, err := s.Stop(ctx, id); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	if !s.gate.enter() {
+		return LifecycleStatus{}, ErrShuttingDown
+	}
+	defer s.gate.leave()
+	if _, err := s.stopWith(ctx, id, false); err != nil {
 		return LifecycleStatus{}, err
 	}
 	if err := s.sleep(ctx, time.Second); err != nil {
 		return LifecycleStatus{}, err
 	}
-	return s.Start(ctx, id)
+	if s.gate.closing() {
+		// The next manager start finishes the restart.
+		if _, err := s.repo.UpdateStatus(ctx, id, string(supervisor.StateRunning), nil); err != nil {
+			return LifecycleStatus{}, err
+		}
+		return LifecycleStatus{}, ErrShuttingDown
+	}
+	return s.startLocked(ctx, id, false)
 }
 
 func (s *LifecycleService) Status(ctx context.Context, id int64) (LifecycleStatus, error) {
@@ -209,6 +257,9 @@ func (s *LifecycleService) Status(ctx context.Context, id int64) (LifecycleStatu
 }
 
 func (s *LifecycleService) PersistSupervisorStatus(ctx context.Context, snapshot supervisor.ProcessSnapshot) error {
+	if s.gate.isDrained() {
+		return nil // Shutdown is stopping the process; see there.
+	}
 	status := string(snapshot.State)
 	var message *string
 	if snapshot.State == supervisor.StateFailed {
@@ -228,6 +279,10 @@ func (s *LifecycleService) PersistSupervisorStatus(ctx context.Context, snapshot
 // instance's own log.
 func (s *LifecycleService) PersistSupervisorExit(snapshot supervisor.ProcessSnapshot) {
 	s.flushLogWriters(snapshot.InstanceID)
+	if s.gate.closing() {
+		return
+	}
+	pid, crashed := snapshot.PID, snapshot.ExitError != ""
 	reason := snapshot.ExitError
 	if snapshot.ExitError != "" {
 		snapshot.State = supervisor.StateFailed
@@ -243,6 +298,13 @@ func (s *LifecycleService) PersistSupervisorExit(snapshot supervisor.ProcessSnap
 		s.logger.Warn("instance exited unexpectedly", "instance", snapshot.InstanceID, "pid", snapshot.PID, "reason", reason)
 	}
 	_ = s.PersistSupervisorStatus(context.Background(), snapshot)
+	if !crashed {
+		return
+	}
+	id := snapshot.InstanceID
+	if delay, attempt, ok := s.crashes.crashed(id, pid, s.now(), func() { s.restartAfterCrash(id) }); ok || attempt > 0 {
+		s.logRestartPlan(id, delay, attempt, ok)
+	}
 }
 
 var logMessagePattern = regexp.MustCompile(`\bmsg=("(?:[^"\\]|\\.)*"|\S+)`)
@@ -328,6 +390,57 @@ func redactSecretField(field string) string {
 	return "[redacted]"
 }
 
+// readyTimeout is how long a start waits for the instance's HTTP port. GOWA
+// usually listens within a second or two.
+const readyTimeout = 15 * time.Second
+
+// waitUntilListening waits for the instance to accept connections on port, so
+// that "running" means it can serve requests and an early crash fails the
+// start. An instance that is slow to listen is not treated as failed.
+func (s *LifecycleService) waitUntilListening(port int) supervisor.ReadinessProbe {
+	return func(ctx context.Context, snapshot supervisor.ProcessSnapshot) error {
+		ctx, cancel := context.WithTimeout(ctx, readyTimeout)
+		defer cancel()
+		address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		dialer := net.Dialer{Timeout: time.Second}
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if conn, err := dialer.DialContext(ctx, "tcp", address); err == nil {
+				_ = conn.Close()
+				return nil
+			}
+			select {
+			case <-ticker.C:
+			case <-s.gate.closed:
+				return nil
+			case <-ctx.Done():
+				if s.logger != nil {
+					s.logger.Warn("instance is not listening on its port yet", "instance", snapshot.InstanceID, "port", port, "waited", readyTimeout)
+				}
+				return nil
+			}
+		}
+	}
+}
+
+// exitedWhileStarting returns the reason an instance process ended before it
+// was ready. PersistSupervisorExit, or the user's stop, already saved it.
+func (s *LifecycleService) exitedWhileStarting(ctx context.Context, id int64) error {
+	instance, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case instance.ErrorMessage != nil:
+		return errors.New(*instance.ErrorMessage)
+	case s.gate.closing():
+		return ErrShuttingDown
+	default:
+		return errors.New("instance exited before it was ready")
+	}
+}
+
 func (s *LifecycleService) ensurePort(ctx context.Context, instance Instance) (int, error) {
 	if instance.Port != nil && (s.checker == nil || s.checker.IsPortAvailable(*instance.Port)) {
 		return *instance.Port, nil
@@ -346,6 +459,7 @@ func (s *LifecycleService) ensurePort(ctx context.Context, instance Instance) (i
 }
 
 func (s *LifecycleService) stopWith(ctx context.Context, id int64, force bool) (LifecycleStatus, error) {
+	s.crashes.forget(id)
 	instance, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return LifecycleStatus{}, err
@@ -478,6 +592,19 @@ func (s *LifecycleService) setRunningVersion(id int64, version string) {
 		return
 	}
 	s.runningVersions[id] = version
+}
+
+// RunningVersions returns the GOWA versions that instance processes run.
+func (s *LifecycleService) RunningVersions() []string {
+	s.versionsMu.Lock()
+	defer s.versionsMu.Unlock()
+	versions := make([]string, 0, len(s.runningVersions))
+	for id, version := range s.runningVersions {
+		if snapshot, ok := s.supervisor.Status(id); ok && snapshot.State != supervisor.StateStopped && snapshot.State != supervisor.StateFailed {
+			versions = append(versions, version)
+		}
+	}
+	return versions
 }
 
 func (s *LifecycleService) runningVersion(id int64) string {

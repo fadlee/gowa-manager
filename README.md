@@ -8,7 +8,7 @@ A single binary (or Docker image) that runs [GOWA](https://github.com/aldinokema
 
 [![Release](https://img.shields.io/github/v/release/fadlee/gowa-manager?color=128c7e)](https://github.com/fadlee/gowa-manager/releases)
 [![Docker pulls](https://img.shields.io/docker/pulls/fadlee/gowa-manager?color=128c7e)](https://hub.docker.com/r/fadlee/gowa-manager)
-[![Go](https://img.shields.io/badge/Go-1.24-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: MIT](https://img.shields.io/badge/license-MIT-128c7e)](#license)
 
 [Quick start](#quick-start-with-docker-recommended) · [First login](#first-login) · [Configuration](#configuration) · [API](docs/API.md)
@@ -53,7 +53,7 @@ The instance list stays on the left, and the selected instance opens on the righ
 - **Version control:** install several GOWA versions and pick one per instance. The UI tells you which instances can be updated.
 - **One port for everything:** each instance is reachable at `/app/<instance-key>/`. You do not need to open extra ports.
 - **Monitoring:** live status, connected WhatsApp devices, CPU and memory use, logs, and a read-only file browser per instance.
-- **Auto-restart:** instances that were running come back after the manager restarts.
+- **Auto-restart:** an instance that crashes is started again (up to 5 tries, with growing pauses), and instances that were running come back after the manager restarts.
 - **Users and API keys:** several users, a superadmin role, and per-user API keys for scripts.
 
 ### Keyboard shortcuts
@@ -74,6 +74,7 @@ docker run -d --name gowa-manager \
   -p 3000:3000 \
   -v gowa-data:/app/data \
   --restart unless-stopped \
+  --stop-timeout 30 \
   fadlee/gowa-manager:latest
 ```
 
@@ -91,6 +92,7 @@ services:
     image: fadlee/gowa-manager:latest
     container_name: gowa-manager
     restart: unless-stopped
+    stop_grace_period: 30s # time for the instances to shut down cleanly
     ports:
       - "3000:3000"
     volumes:
@@ -163,11 +165,14 @@ More about users, roles, and API keys: [docs/AUTHENTICATION.md](docs/AUTHENTICAT
 | `ADMIN_USERNAME` | `-u, --admin-username` | none | First superadmin. Used only while no users exist. |
 | `ADMIN_PASSWORD` | `-P, --admin-password` | none | Password for that superadmin. |
 | `ADMIN_LINK_SECRET` | | random, stored in the database | Secret that signs instance admin links. |
+| `TRUSTED_PROXIES` | `--trusted-proxies` | none | Reverse proxy IPs or CIDR ranges, separated by commas. Needed behind a proxy so that failed logins are limited per client. |
 | `GOWA_SKIP_STARTUP_INSTALL` | | `0` | `1` skips downloading the latest GOWA on start. |
 | `GOWA_VERBOSE` | `--verbose` | `0` | `1` turns on detailed logs. |
-| `GOWA_METRICS_ENABLED` | | `0` | `1` enables Prometheus metrics at `/metrics` (loopback only). |
+| `GOWA_METRICS_ENABLED` | | `0` | `1` enables Prometheus metrics at `/metrics` (loopback only, needs an API key or login). |
 
 Flags take precedence over environment variables. Run `gowa-manager --help` for the full list.
+
+Automatic GOWA updates and the scheduled cleanup of downloaded media are set by a superadmin on the **Settings** page.
 
 ## Data and backups
 
@@ -196,6 +201,7 @@ curl -u gowa-user:gowa-pass http://localhost:3000/app/ABC12345/app/devices
 ## Upgrading
 
 - **Docker:** `docker pull fadlee/gowa-manager:latest`, then recreate the container with the same volume.
+- Stopping the manager also stops its instances. They start again with the new version, so expect a short pause.
 - **npx:** downloads the newest release on start.
 - **Binary:** download the new binary and replace the old one.
 

@@ -3,6 +3,8 @@ package versions
 import (
 	"archive/zip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -279,47 +281,31 @@ func TestInstallerCleansInterruptedDownloadAndDoesNotExposeToken(t *testing.T) {
 	assertNoInstallerTemps(t, dataDir)
 }
 
-func TestInstallerRemoveAndCleanupKeepCount(t *testing.T) {
-	dataDir := t.TempDir()
-	installer := NewInstaller(dataDir, nil, nil)
-	base := time.Now()
-	writeBinary(t, dataDir, "v1.0.0", []byte("old"), base.Add(-3*time.Hour))
-	writeBinary(t, dataDir, "v2.0.0", []byte("keep"), base)
-	writeBinary(t, dataDir, "v1.5.0", []byte("remove"), base.Add(-2*time.Hour))
-
-	if err := installer.Remove("v1.0.0"); err != nil {
-		t.Fatalf("Remove() error = %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dataDir, "bin", "versions", "v1.0.0")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("removed dir stat err = %v, want not exist", err)
-	}
-	removed, err := installer.Cleanup(1)
-	if err != nil {
-		t.Fatalf("Cleanup() error = %v", err)
-	}
-	if len(removed) != 1 || removed[0] != "v1.5.0" {
-		t.Fatalf("removed = %+v, want [v1.5.0]", removed)
-	}
-}
-
-func TestInstallerCleanupProtectsActiveVersionWithSmallKeepCount(t *testing.T) {
-	dataDir := t.TempDir()
-	installer := NewInstaller(dataDir, nil, nil)
-	installer.ActiveVersion = "v1.0.0"
-	base := time.Now()
-	writeBinary(t, dataDir, "v1.0.0", []byte("active"), base.Add(-3*time.Hour))
-	writeBinary(t, dataDir, "v2.0.0", []byte("newest"), base)
-	writeBinary(t, dataDir, "v1.5.0", []byte("old"), base.Add(-2*time.Hour))
-
-	removed, err := installer.Cleanup(1)
-	if err != nil {
-		t.Fatalf("Cleanup() error = %v", err)
-	}
-	if len(removed) != 1 || removed[0] != "v1.5.0" {
-		t.Fatalf("removed = %+v, want [v1.5.0]", removed)
-	}
-	if _, err := os.Stat(filepath.Join(dataDir, "bin", "versions", "v1.0.0", binaryName())); err != nil {
-		t.Fatalf("active binary removed: %v", err)
+func TestInstallerVerifiesReleaseDigest(t *testing.T) {
+	zipBody := makeZip(t, map[string][]byte{binaryName(): []byte("binary")})
+	sum := sha256.Sum256(zipBody)
+	for name, tc := range map[string]struct {
+		digest string
+		ok     bool
+	}{
+		"match":       {"sha256:" + hex.EncodeToString(sum[:]), true},
+		"missing":     {"", true},
+		"mismatch":    {"sha256:" + strings.Repeat("0", 64), false},
+		"unsupported": {"md5:abc", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			installer := installerWithZip(t, dataDir, zipBody)
+			installer.releases.(*fakeReleaseLister).releases[0].Assets[0].Digest = tc.digest
+			_, err := installer.Install(context.Background(), "v1.2.3")
+			if (err == nil) != tc.ok {
+				t.Fatalf("Install() error = %v, want success %v", err, tc.ok)
+			}
+			_, statErr := os.Stat(filepath.Join(dataDir, "bin", "versions", "v1.2.3", binaryName()))
+			if (statErr == nil) != tc.ok {
+				t.Fatalf("installed binary stat error = %v, want present %v", statErr, tc.ok)
+			}
+		})
 	}
 }
 

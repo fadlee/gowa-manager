@@ -292,7 +292,9 @@ func (s *Service) removeReplacementAndRestore(ctx context.Context, id int64, tra
 }
 
 func (s *Service) stopIfRunning(ctx context.Context, instance Instance) error {
-	if instance.Status != "running" {
+	switch instance.Status {
+	case "running", "starting", "stopping":
+	default:
 		return nil
 	}
 	if s.lifecycle == nil {

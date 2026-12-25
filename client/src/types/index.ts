@@ -232,6 +232,14 @@ export interface AppVersionResponse {
   bootId: string;
 }
 
+// Scheduled jobs: GOWA auto-update and media cleanup
+export interface MaintenanceSettings {
+  autoUpdateEnabled: boolean;
+  mediaCleanupEnabled: boolean;
+  /** 0 deletes all media at every cleanup. */
+  mediaRetentionDays: number;
+}
+
 // Resource analytics
 export interface AnalyticsSettings {
   enabled: boolean;

@@ -2,7 +2,8 @@
 // HTTP endpoint for Go canary observability.
 //
 // The metrics endpoint is disabled by default. When enabled it is
-// reachable only from loopback addresses (127.0.0.1 / ::1) and exposes a
+// reachable only from loopback addresses (127.0.0.1 / ::1), the HTTP layer
+// additionally requires a manager login or API key, and it exposes a
 // stable Prometheus text exposition format. All route labels are
 // sanitized via SanitizeRoute so that raw instance IDs/keys never appear
 // in the output, keeping label cardinality bounded. No credentials,

@@ -123,6 +123,8 @@ DELETE /api/system/versions/v7.5.0
 }
 ```
 
+While an instance uses the version, the request fails with `409` and nothing is removed. This also covers `latest`: the version it points to is in use as long as one instance is set to `latest`.
+
 #### Check Version Availability
 ```http
 GET /api/system/versions/v7.5.1/available
@@ -244,9 +246,15 @@ The `VersionSelector` component provides:
 1. **GitHub API Query**: Fetch latest release information
 2. **Asset Resolution**: Find correct binary for current platform
 3. **Download**: Retrieve zip archive from GitHub releases
-4. **Extraction**: Extract binary to versioned directory
-5. **Permissions**: Make binary executable (Unix systems)
-6. **Verification**: Confirm successful installation
+4. **Checksum**: Compare the archive with the SHA-256 digest GitHub publishes for it, and stop on a mismatch
+5. **Extraction**: Extract binary to versioned directory
+6. **Permissions**: Make binary executable (Unix systems)
+
+Prereleases can be installed by name, but are never used for `latest`.
+
+### Automatic Updates
+
+The manager looks for a new GOWA release on a schedule, installs it, and restarts the running instances that are set to `latest`. A superadmin can turn this off on the **Settings** page; checking by hand still works. While it is off, a start only downloads GOWA when no version is installed yet.
 
 ### Platform Support
 
@@ -322,7 +330,7 @@ DELETE /api/system/versions/v7.4.1
 ### Retention Policies
 
 1. **Latest Version**: Never automatically removed
-2. **Active Versions**: Versions used by running instances protected
+2. **Active Versions**: Versions that any instance uses are protected, running or not
 3. **Historical Versions**: Can be removed safely
 4. **Custom Retention**: Configurable keep count
 
@@ -400,7 +408,7 @@ echo ".schema instances" | sqlite3 data/gowa.db
 
 ### Binary Integrity
 - Downloads from official GitHub releases only
-- Binary verification through file size checks
+- Archives are checked against the SHA-256 digest published by GitHub (releases from before GitHub added digests have none)
 - Automatic permission setting for executables
 
 ### Access Control

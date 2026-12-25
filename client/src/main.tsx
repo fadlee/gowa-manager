@@ -8,6 +8,10 @@ import { ThemeProvider } from './lib/theme'
 import { PreferencesProvider } from './lib/preferences'
 import './index.css'
 
+// After an upgrade, a page that was already open asks for chunks the new build
+// no longer has. Reload to pick up the new build.
+window.addEventListener('vite:preloadError', () => window.location.reload())
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

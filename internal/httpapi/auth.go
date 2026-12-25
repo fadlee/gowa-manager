@@ -5,13 +5,15 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
+	"github.com/fadlee/gowa-manager/internal/auth"
 	"github.com/fadlee/gowa-manager/internal/users"
 )
 
-const sessionCookieName = "gowa_session"
+const sessionCookieName = auth.SessionCookieName
 
 // principal is the authenticated caller attached to the request context
 // by the auth middleware.
@@ -29,12 +31,13 @@ func currentPrincipal(r *http.Request) (principal, bool) {
 }
 
 type authHandler struct {
-	users   *users.Service
-	limiter *users.LoginLimiter
+	users          *users.Service
+	limiter        *users.LoginLimiter
+	trustedProxies []netip.Prefix
 }
 
-func newAuthHandler(svc *users.Service) *authHandler {
-	return &authHandler{users: svc, limiter: users.NewLoginLimiter(10, 15*time.Minute)}
+func newAuthHandler(svc *users.Service, trustedProxies []netip.Prefix) *authHandler {
+	return &authHandler{users: svc, trustedProxies: trustedProxies, limiter: users.NewLoginLimiter(10, 15*time.Minute)}
 }
 
 // authenticate resolves the caller from, in order: an API key
@@ -66,7 +69,7 @@ func (h *authHandler) authenticate(w http.ResponseWriter, r *http.Request) (prin
 
 // checkPassword validates credentials subject to the failed-login limiter.
 func (h *authHandler) checkPassword(r *http.Request, username, password string) (users.User, bool) {
-	key := clientIP(r) + "|" + strings.ToLower(strings.TrimSpace(username))
+	key := clientIP(r, h.trustedProxies) + "|" + strings.ToLower(strings.TrimSpace(username))
 	if !h.limiter.Allowed(key) {
 		return users.User{}, false
 	}
@@ -132,12 +135,43 @@ func apiKeyFromRequest(r *http.Request) string {
 	return ""
 }
 
-func clientIP(r *http.Request) string {
+// clientIP returns the address failed logins are counted for. When the peer
+// is a trusted proxy, that is the last X-Forwarded-For entry not added by a
+// trusted proxy: entries further left are sent by the client and can be faked.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if !isTrustedProxy(host, trusted) {
+		return host
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		host = hop.Unmap().String()
+		if !isTrustedProxy(host, trusted) {
+			break
+		}
 	}
 	return host
+}
+
+func isTrustedProxy(ip string, trusted []netip.Prefix) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap().WithZone("")
+	for _, prefix := range trusted {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSecureRequest(r *http.Request) bool {
@@ -194,7 +228,7 @@ func (h *authHandler) setup(w http.ResponseWriter, r *http.Request) {
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	limitKey := "setup|" + clientIP(r)
+	limitKey := "setup|" + clientIP(r, h.trustedProxies)
 	if !h.limiter.Allowed(limitKey) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]any{"success": false, "error": "Too many attempts, try again later"})
 		return

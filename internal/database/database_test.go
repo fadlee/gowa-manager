@@ -3,8 +3,10 @@ package database
 import (
 	"context"
 	"database/sql"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -152,5 +154,32 @@ CREATE TABLE instances (
 INSERT INTO instances (key, name, port, config) VALUES ('LEGACY01', 'legacy', 5001, '{"hello":"world"}');
 `); err != nil {
 		t.Fatalf("seed legacy db error = %v", err)
+	}
+}
+
+func TestOpenRestrictsDatabaseToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no Unix file modes")
+	}
+	dataDir := filepath.Join(t.TempDir(), "data")
+	for _, step := range []string{"new", "existing"} {
+		db, err := Open(context.Background(), dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		for path, want := range map[string]os.FileMode{dataDir: 0o700, filepath.Join(dataDir, "gowa.db"): 0o600} {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != want {
+				t.Errorf("%s: %s mode = %o, want %o", step, path, got, want)
+			}
+		}
+		// Databases created by earlier versions are world-readable.
+		if err := os.Chmod(filepath.Join(dataDir, "gowa.db"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

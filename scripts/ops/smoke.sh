@@ -356,9 +356,9 @@ do_get "system_versions_installed" "/api/system/versions/installed" 1 200
 # GET /api/system/auto-update/status — with Basic Auth, expect 200.
 do_get "system_autoupdate_status" "/api/system/auto-update/status" 1 200
 
-# GET /metrics — only if --metrics flag passed; no auth, expect 200.
+# GET /metrics — only if --metrics flag passed; with Basic Auth, expect 200.
 if [ "$METRICS" = true ]; then
-  do_get "metrics" "/metrics" 0 200
+  do_get "metrics" "/metrics" 1 200
 fi
 
 # ---------------------------------------------------------------------------

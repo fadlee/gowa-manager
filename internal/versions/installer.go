@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"time"
 )
@@ -20,6 +19,9 @@ import (
 const (
 	maxDownloadSize  = 256 << 20
 	maxExtractedSize = 512 << 20
+	// downloadTimeout covers the whole transfer of a release archive, so it
+	// must also suit slow connections.
+	downloadTimeout = 10 * time.Minute
 )
 
 type InstallResult struct {
@@ -31,18 +33,17 @@ type InstallResult struct {
 }
 
 type VersionInstaller struct {
-	dataDir       string
-	releases      ReleaseLister
-	client        *http.Client
-	ActiveVersion string
+	dataDir  string
+	releases ReleaseLister
+	client   *http.Client
 }
 
 func NewInstaller(dataDir string, releases ReleaseLister, client *http.Client) *VersionInstaller {
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = &http.Client{Timeout: downloadTimeout}
 	} else if client.Timeout == 0 {
 		copy := *client
-		copy.Timeout = 30 * time.Second
+		copy.Timeout = downloadTimeout
 		client = &copy
 	}
 	if releases == nil {
@@ -105,6 +106,9 @@ func (i *VersionInstaller) Install(ctx context.Context, version string) (Install
 	if err != nil {
 		return InstallResult{}, err
 	}
+	if err := verifyDigest(asset.Digest, checksum); err != nil {
+		return InstallResult{}, err
+	}
 	stageDir := filepath.Join(tmpDir, "stage")
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
 		return InstallResult{}, err
@@ -147,36 +151,6 @@ func (i *VersionInstaller) Install(ctx context.Context, version string) (Install
 	return InstallResult{Version: version, Path: finalPath, SHA256: checksum, Size: binaryInfo.Size()}, nil
 }
 
-func (i *VersionInstaller) Remove(version string) error {
-	dir, err := i.versionDir(version)
-	if err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
-}
-
-func (i *VersionInstaller) Cleanup(keepCount int) ([]string, error) {
-	installed, err := i.installedVersions()
-	if err != nil {
-		return nil, err
-	}
-	sort.SliceStable(installed, func(a, b int) bool { return installed[a].InstalledAt.After(installed[b].InstalledAt) })
-	removed := []string{}
-	for idx, version := range installed {
-		if version.Version == i.ActiveVersion {
-			continue
-		}
-		if idx < keepCount {
-			continue
-		}
-		if err := i.Remove(version.Version); err != nil {
-			return removed, err
-		}
-		removed = append(removed, version.Version)
-	}
-	return removed, nil
-}
-
 func (i *VersionInstaller) download(ctx context.Context, downloadURL, dest string) (string, int64, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
@@ -208,6 +182,23 @@ func (i *VersionInstaller) download(ctx context.Context, downloadURL, dest strin
 		return "", written, errors.New("download interrupted")
 	}
 	return hex.EncodeToString(hash.Sum(nil)), written, nil
+}
+
+// verifyDigest compares the downloaded archive with the digest GitHub
+// publishes for the asset ("sha256:<hex>"). Assets uploaded before GitHub
+// recorded digests have none and cannot be checked.
+func verifyDigest(digest, sha256Hex string) error {
+	if digest == "" {
+		return nil
+	}
+	algorithm, want, ok := strings.Cut(digest, ":")
+	if !ok || !strings.EqualFold(algorithm, "sha256") {
+		return fmt.Errorf("unsupported release digest %q", digest)
+	}
+	if !strings.EqualFold(want, sha256Hex) {
+		return errors.New("downloaded archive does not match the release checksum")
+	}
+	return nil
 }
 
 func extractZip(zipPath, dest string) error {
@@ -295,29 +286,6 @@ func sanitizeDownloadError(err error) error {
 		return nil
 	}
 	return fmt.Errorf("download failed: %T", err)
-}
-
-func (i *VersionInstaller) installedVersions() ([]VersionInfo, error) {
-	entries, err := os.ReadDir(i.versionsDir())
-	if errors.Is(err, os.ErrNotExist) {
-		return []VersionInfo{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	installed := []VersionInfo{}
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".install-") {
-			continue
-		}
-		path := filepath.Join(i.versionsDir(), entry.Name(), binaryNameForRuntime())
-		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		installed = append(installed, VersionInfo{Version: entry.Name(), Path: path, Installed: true, Size: info.Size(), InstalledAt: info.ModTime()})
-	}
-	return installed, nil
 }
 
 func (i *VersionInstaller) versionsDir() string {

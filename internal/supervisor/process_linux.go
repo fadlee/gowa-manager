@@ -114,7 +114,7 @@ func (p *linuxProcess) Stop(ctx context.Context) error {
 		return p.waitErr
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(stopGracePeriod):
 		return p.Kill()
 	}
 }
@@ -262,7 +262,7 @@ func (p *linuxProcess) processGroupHasLiveMembers() bool {
 }
 
 func mergedEnvironment(env map[string]string) []string {
-	return mergeEnvironment(os.Environ(), env)
+	return mergeEnvironment(inheritedEnvironment(), env)
 }
 
 func mergeEnvironment(base []string, overrides map[string]string) []string {

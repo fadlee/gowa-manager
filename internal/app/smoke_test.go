@@ -31,17 +31,12 @@ import (
 //  2. Start the manager via Run.
 //  3. Create an instance via the HTTP API and start it.
 //  4. Verify the instance reaches "running" status.
-//  5. Terminate the manager (cancel context) — per legacy policy, children
-//     are left running (orphaned).
-//  6. Verify DB integrity after shutdown.
-//  7. Restart the manager and verify reconciliation restarts the instance.
-//
-// Simplification: the test does NOT verify that the child process is still
-// alive after the first manager exit (the legacy policy orphans children, but
-// verifying orphan liveness is platform-flaky in CI). Instead it verifies DB
-// integrity and that reconciliation marks the instance running again on
-// restart. The fakegowa binary from the first run is terminated before the
-// reconciliation check to avoid port conflicts.
+//  5. Terminate the manager (cancel context) and verify that it stopped the
+//     instance process.
+//  6. Verify DB integrity and that the instance is still saved as running.
+//  7. Leave a stray process of the same binary behind, as a crashed manager
+//     would, restart the manager, and verify that reconciliation restarts the
+//     instance and that only one process is left.
 func TestRunSmokeFakeGOWA(t *testing.T) {
 	if testing.Short() {
 		t.Skip("smoke test requires building fakegowa binary")
@@ -51,6 +46,7 @@ func TestRunSmokeFakeGOWA(t *testing.T) {
 
 	// 1. Build and install fakegowa as version v1.0.0.
 	binaryPath := installFakeGOWA(t, dataDir)
+	t.Cleanup(func() { cleanupOrphanedGOWA(t, binaryPath) })
 
 	// 2. Start the manager.
 	runCtx1, cancel1 := context.WithCancel(context.Background())
@@ -67,6 +63,10 @@ func TestRunSmokeFakeGOWA(t *testing.T) {
 	cancel1()
 	if err := <-errCh1; err != nil {
 		t.Fatalf("first Run() error = %v", err)
+	}
+
+	if pids := testutil.FindByExecutable(binaryPath); len(pids) != 0 {
+		t.Fatalf("instance processes after shutdown = %v, want none", pids)
 	}
 
 	// 6. Verify DB integrity after shutdown.
@@ -87,27 +87,36 @@ func TestRunSmokeFakeGOWA(t *testing.T) {
 	}
 	_ = db.Close()
 
-	// Clean up any orphaned fakegowa process from the first run to avoid port
-	// conflicts during reconciliation. In production, children are left
-	// running; here we terminate them for test isolation.
-	cleanupOrphanedGOWA(t, binaryPath)
+	stray := exec.Command(binaryPath, "rest", "--port=0")
+	if err := stray.Start(); err != nil {
+		t.Fatal(err)
+	}
+	strayDone := make(chan struct{})
+	go func() {
+		_ = stray.Wait()
+		close(strayDone)
+	}()
 
 	// 7. Restart the manager and verify reconciliation restarts the instance.
 	runCtx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
 	addr2, errCh2 := startManager(t, runCtx2, dataDir)
-	_ = addr2
 
 	// Reconciliation should restart the instance. Poll until running.
-	waitForInstanceStatusViaRepo(t, dataDir, created.ID, "running", 15*time.Second)
+	waitForInstanceStatus(t, addr2, created.ID, "running", 15*time.Second)
+	select {
+	case <-strayDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("process left behind by the previous manager is still running")
+	}
+	if pids := testutil.FindByExecutable(binaryPath); len(pids) != 1 {
+		t.Fatalf("instance processes after restart = %v, want exactly one", pids)
+	}
 
 	cancel2()
 	if err := <-errCh2; err != nil {
 		t.Fatalf("second Run() error = %v", err)
 	}
-
-	// Final cleanup.
-	cleanupOrphanedGOWA(t, binaryPath)
 }
 
 // TestRunReportsInstanceCrashReason checks that when an instance exits on
@@ -318,29 +327,8 @@ func waitForInstanceStatus(t *testing.T, addr string, id int64, want string, tim
 	t.Fatalf("instance %d did not reach status %q within %v", id, want, timeout)
 }
 
-func waitForInstanceStatusViaRepo(t *testing.T, dataDir string, id int64, want string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		db, err := database.Open(context.Background(), dataDir)
-		if err != nil {
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-		repo := instances.NewSQLiteRepository(db.SQL)
-		item, err := repo.FindByID(context.Background(), id)
-		db.Close()
-		if err == nil && item.Status == want {
-			return
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	t.Fatalf("instance %d did not reach status %q via repo within %v", id, want, timeout)
-}
-
 // cleanupOrphanedGOWA kills fakegowa processes started from binaryPath (in
-// this test's temp dir) to ensure test isolation. In production, children
-// are left running per legacy policy.
+// this test's temp dir) in case a failed test left some running.
 func cleanupOrphanedGOWA(t *testing.T, binaryPath string) {
 	t.Helper()
 	testutil.KillByExecutable(binaryPath)

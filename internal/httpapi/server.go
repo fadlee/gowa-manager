@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -41,6 +42,11 @@ type Dependencies struct {
 	VersionInstaller  VersionInstaller
 	Readiness         ReadinessProbe
 	InstanceLogs      InstanceLogReader
+	// TrustedProxies lists the reverse proxies whose X-Forwarded-For header
+	// names the client. Empty means the header is ignored.
+	TrustedProxies []netip.Prefix
+	// Maintenance backs the settings of the scheduled jobs. Optional.
+	Maintenance MaintenanceSettings
 	// Analytics backs resource usage history and its settings. Optional.
 	Analytics AnalyticsService
 	// InstanceDirResolver resolves an instance ID to its on-disk directory.
@@ -59,8 +65,8 @@ type Dependencies struct {
 	InstanceLookup InstanceLookup
 
 	// Metrics is an optional, opt-in observability collector. When non-nil
-	// and enabled, a /metrics endpoint is registered OUTSIDE Basic Auth;
-	// it enforces its own loopback-only access check and emits a stable
+	// and enabled, a /metrics endpoint is registered. It requires a manager
+	// login or API key as well as a loopback client, and emits a stable
 	// Prometheus text format with bounded-cardinality labels.
 	Metrics *observability.Metrics
 }
@@ -96,9 +102,15 @@ func New(deps Dependencies) http.Handler {
 	if deps.Analytics != nil {
 		registerAnalyticsRoutes(protectedMux, deps.Analytics)
 	}
+	if deps.Maintenance != nil {
+		registerMaintenanceRoutes(protectedMux, deps.Maintenance)
+	}
+	if deps.Metrics != nil && deps.Metrics.Enabled() {
+		protectedMux.HandleFunc("/metrics", deps.Metrics.Handler())
+	}
 	protectedHandler := http.Handler(protectedMux)
 	if deps.Users != nil {
-		authH := newAuthHandler(deps.Users)
+		authH := newAuthHandler(deps.Users, deps.TrustedProxies)
 		authH.registerPublic(mux)
 		authH.registerAccountRoutes(protectedMux)
 		protectedHandler = authH.require(protectedMux)
@@ -116,11 +128,11 @@ func New(deps Dependencies) http.Handler {
 	// Basic Auth injected by the proxy layer.
 	registerProxyRoutes(mux, deps)
 
-	// Metrics endpoint is outside Basic Auth. It enforces its own
-	// loopback-only access check and is only registered when the opt-in
-	// collector is enabled.
+	// Metrics endpoint: opt-in, loopback clients only, and authenticated,
+	// because behind a reverse proxy on the same host every client looks
+	// like a loopback one.
 	if deps.Metrics != nil && deps.Metrics.Enabled() {
-		mux.HandleFunc("/metrics", deps.Metrics.Handler())
+		mux.Handle("/metrics", protectedHandler)
 	}
 
 	if deps.TestPanicRoute {
@@ -183,12 +195,12 @@ func corsMiddleware(next http.Handler, allowedOrigins []string) http.Handler {
 	})
 }
 
+// originAllowed reports whether a cross-origin page may read responses with
+// the user's credentials. The web UI is served from the manager itself (or
+// through the Vite proxy in development), so by default none may.
 func originAllowed(origin string, allowed []string) bool {
-	if len(allowed) == 0 {
-		return true
-	}
 	for _, candidate := range allowed {
-		if candidate == "*" || strings.EqualFold(candidate, origin) {
+		if strings.EqualFold(candidate, origin) {
 			return true
 		}
 	}

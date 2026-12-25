@@ -61,7 +61,17 @@ Each user can generate API keys on **My account**.
 - The Web UI uses an `HttpOnly`, `SameSite=Lax` session cookie. It is valid for 30 days and is extended while you use it.
 - Failed logins are limited to 10 per 15 minutes for each client IP and username.
 
-Behind a reverse proxy, all requests can appear to come from the proxy's IP. In that case, repeated failed logins for one username can lock that username for 15 minutes.
+Behind a reverse proxy, all requests appear to come from the proxy's IP, so repeated failed logins for one username lock that username for everyone for 15 minutes. Tell the manager which proxies to trust, and it reads the client's address from `X-Forwarded-For` instead:
+
+```bash
+TRUSTED_PROXIES=127.0.0.1,172.16.0.0/12 gowa-manager
+# or
+gowa-manager --trusted-proxies 127.0.0.1,172.16.0.0/12
+```
+
+List only proxies you run. The header is ignored on requests from any other address, because clients can put anything in it.
+
+The API does not allow cross-origin browser requests. Call it from a server, or serve your page from the same origin.
 
 ## Forgot password
 
@@ -83,3 +93,5 @@ The manager signs one-click admin links to instance UIs with a secret. Set it wi
 Instances are served at `/app/<instance-key>/...`. These proxy paths do **not** need a manager login, so external clients and webhooks can call GOWA directly. Protection is the job of each instance's own GOWA Basic Auth (`basicAuth` in the instance settings). If the manager is reachable by untrusted clients, set it on every instance.
 
 Browsers cannot send an `Authorization` header when they open a WebSocket. To keep the GOWA multi-device page working, the WebSocket proxy adds the instance's first Basic Auth pair when the request has no `Authorization` header. This means anyone who can reach an instance's WebSocket URL can use that connection without the GOWA credentials.
+
+The manager removes its own session cookie from requests it forwards, so an instance never sees a manager login.

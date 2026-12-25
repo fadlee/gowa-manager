@@ -955,3 +955,24 @@ func TestAutoUpdate_HTTPJSONContract(t *testing.T) {
 		t.Fatalf("status2: expected lastCheck 2026-01-01T00:00:00Z, got %v", status["lastCheck"])
 	}
 }
+
+func TestAutoUpdate_DisabledSkipsScheduledCheckOnly(t *testing.T) {
+	checks := 0
+	au := NewAutoUpdate(AutoUpdateOptions{
+		Versions:  &fakeVersionLister{},
+		Installer: &fakeInstaller{},
+		Lister:    &fakeInstanceLister{},
+		Restarter: &fakeRestarter{},
+		OnCheck:   func() { checks++ },
+		Enabled:   func() bool { return false },
+	})
+	if err := au.job(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if checks != 0 {
+		t.Fatalf("scheduled checks = %d, want 0", checks)
+	}
+	if _, err := au.Check(context.Background()); err != nil || checks != 1 {
+		t.Fatalf("manual check: checks = %d, error = %v", checks, err)
+	}
+}

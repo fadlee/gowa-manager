@@ -26,6 +26,7 @@ operational flags below. Bun-only flags (e.g. `--watch`, dev-mode flags) are
 | `--host <addr>` | ✅ | ❌ | Bind address (default: `127.0.0.1`; use `0.0.0.0` for Docker) |
 | `-u, --admin-username <user>` | ✅ | ✅ | Go: initial superadmin username, only used while no users exist (no default) |
 | `-P, --admin-password <pass>` | ✅ | ✅ | Go: initial superadmin password, only used while no users exist (no default) |
+| `--trusted-proxies <list>` | ✅ | ❌ | Reverse proxy IPs/CIDRs whose `X-Forwarded-For` is trusted |
 | `reset-password <user> [--password <pass>]` | ✅ | ❌ | Reset a user's password (random if omitted) and sign out their sessions |
 | `-d, --data-dir <path>` | ✅ | ✅ | Data directory (default: `./data`) |
 | `-h, --help` | ✅ | ✅ | Show help |
@@ -46,9 +47,10 @@ operational flags below. Bun-only flags (e.g. `--watch`, dev-mode flags) are
 | `ADMIN_PASSWORD` | ✅ | ✅ | Go: initial superadmin password (only while no users exist) |
 | `ADMIN_LINK_SECRET` | ✅ | ✅ | Magic admin link secret (Go default: random, persisted in the DB) |
 | `DATA_DIR` | ✅ | ✅ | Data directory |
+| `TRUSTED_PROXIES` | ✅ | ❌ | Reverse proxy IPs/CIDRs, comma-separated (default: none). Set it behind a proxy so failed logins are limited per client |
 | `GOWA_METRICS_ENABLED` | ✅ | ❌ | Enable `/metrics` endpoint (`0`/`1`, default: `0`) |
 | `GOWA_SKIP_STARTUP_INSTALL` | ✅ | ❌ | Skip automatic latest GOWA install on startup (`0`/`1`, default: `0`; mainly for isolated tests/offline canaries with preinstalled binaries) |
-| `CORS_ALLOWED_ORIGINS` | ❌ | ✅ | Bun-only CORS config |
+| `CORS_ALLOWED_ORIGINS` | ❌ | ✅ | Bun-only CORS config. The Go API is same-origin only |
 | `PROXY_WS_INJECT_INSTANCE_AUTH` | ❌ | ✅ | Bun-only WebSocket auth injection |
 
 **Precedence:** CLI flags override environment variables. Environment variables
@@ -63,7 +65,9 @@ GOWA_METRICS_ENABLED=1 ./gowa-manager-go
 ```
 
 - Endpoint: `GET /metrics`
-- **Loopback-only** — bound to `127.0.0.1` even when `HOST=0.0.0.0`.
+- **Loopback-only** — other addresses get `403`, even when `HOST=0.0.0.0`.
+- **Authenticated** — needs an API key or HTTP Basic, because a reverse proxy on
+  the same host makes every request look like a loopback one.
 - Not available on the Bun backend.
 
 ---
@@ -94,7 +98,9 @@ file, installed GOWA binaries, and instance-specific data.
 3. **Ownership.** The process user must own (or have read/write/execute
    permissions on) the entire `DATA_DIR` tree.
 4. **Permissions.** Restrict to the service user. The database and instance
-   configs may contain sensitive data.
+   configs may contain sensitive data. The manager creates a missing `DATA_DIR`
+   with mode `700` and keeps `gowa.db` at `600`. It does not change the mode of a
+   directory that already exists.
 
 ### Linux
 
@@ -136,14 +142,14 @@ Group=gowa
 ExecStart=/usr/local/bin/gowa-manager-go \
   --data-dir /var/lib/gowa-manager/data \
   --port 3000 \
-  --host 127.0.0.1 \
-  --admin-username admin \
-  --admin-password ${ADMIN_PASSWORD}
+  --host 127.0.0.1
 
 # Read credentials from an environment file
 EnvironmentFile=/etc/gowa-manager/gowa-manager.env
 
-# Graceful shutdown: SIGTERM, wait up to 30s, then SIGKILL
+# Graceful shutdown: SIGTERM to the manager, which stops its instances itself.
+# SIGKILL for whatever is left after 30s.
+KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=30
 Restart=on-failure
@@ -164,6 +170,7 @@ Create the environment file `/etc/gowa-manager/gowa-manager.env` (mode `600`,
 owned by root):
 
 ```env
+ADMIN_USERNAME=admin
 ADMIN_PASSWORD=change-me-to-a-strong-password
 GOWA_METRICS_ENABLED=1
 ```
@@ -193,7 +200,7 @@ The Go backend ships two Dockerfiles:
 - `Dockerfile.prebuilt` — uses prebuilt Go binaries from `./binaries/`.
 
 Both produce an Alpine-based image with `ffmpeg`, `ca-certificates`, and
-`tzdata`, running as a non-root `app` user with a `/data` volume.
+`tzdata`, running as a non-root `app` user with an `/app/data` volume.
 
 ### Build
 
@@ -211,10 +218,12 @@ docker build -t gowa-manager-go:candidate -f Dockerfile.prebuilt .
 docker run -d \
   --name gowa-manager \
   -p 3000:3000 \
-  -v gowa-data:/data \
+  -v gowa-data:/app/data \
+  -e ADMIN_USERNAME=admin \
   -e ADMIN_PASSWORD=change-me \
   -e GOWA_METRICS_ENABLED=1 \
   --restart unless-stopped \
+  --stop-timeout 30 \
   gowa-manager-go:candidate
 ```
 
@@ -232,15 +241,21 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - gowa-data:/data
+      - gowa-data:/app/data
     environment:
+      ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       GOWA_METRICS_ENABLED: "1"
     restart: unless-stopped
+    stop_grace_period: 30s
 
 volumes:
   gowa-data:
 ```
+
+> **Give the container 30 seconds to stop.** Docker's default is 10 seconds,
+> after which it kills the container while instances may still be closing their
+> WhatsApp databases.
 
 ### Inspecting a Running Container
 
@@ -317,7 +332,7 @@ Register-ScheduledTask -TaskName "GOWAManager" `
 |----------|------|-------------|
 | `GET /api/health` | None | `200` when the process is alive |
 | `GET /api/ready` | None | `200` when ready; `503` during startup/shutdown |
-| `GET /metrics` | None (loopback-only) | Prometheus metrics (requires `GOWA_METRICS_ENABLED=1`) |
+| `GET /metrics` | API key / Basic (loopback-only) | Prometheus metrics (requires `GOWA_METRICS_ENABLED=1`) |
 | `GET /api/instances` | Session / API key / Basic | List instances |
 | `GET /api/instances/{id}/logs?tail=200` | Session / API key / Basic | Recent stdout/stderr captured from one managed GOWA child process |
 | `GET /api/system/status` | Session / API key / Basic | System status |
@@ -349,7 +364,11 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:3000']
     metrics_path: /metrics
+    authorization:
+      credentials_file: /etc/prometheus/gowa-manager-api-key
 ```
+
+Create the API key on the **My account** page and store it in that file.
 
 > `/metrics` is **loopback-only**. Even when `HOST=0.0.0.0`, the metrics
 > endpoint only answers on `127.0.0.1`. Use a local Prometheus agent or a
@@ -389,7 +408,26 @@ Configure your load balancer to hit `GET /api/ready`:
 
 ---
 
-## 7. Backup Cadence
+## 7. Instance Processes
+
+The manager owns the GOWA processes it starts:
+
+- **Start.** A start request returns when the instance accepts connections on its
+  port. After 15 seconds without that, the instance is left running and a warning
+  is logged.
+- **Crash.** An instance that had started and then exits with an error is started
+  again after 5s, 10s, 30s, 1m and 2m. After the fifth try it stays in `error`
+  until someone starts it. 10 minutes of stable running resets the count.
+- **Shutdown.** On SIGTERM the manager stops all instances before it closes the
+  database (up to 10 seconds, then they are killed). They keep their `running`
+  status and start again with the manager. A second signal kills them at once.
+- **Manager crash.** Instances survive when the manager is killed. The next
+  manager stops every process that runs from `{DATA_DIR}/bin` before it starts
+  the instances again, so none runs twice.
+
+---
+
+## 8. Backup Cadence
 
 The ops backup script (`scripts/ops/backup.sh` / `backup.ps1`) creates a
 consistent snapshot of the SQLite database and data-directory metadata with a
@@ -449,7 +487,7 @@ non-zero on any mismatch.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 ### Manager won't start
 
@@ -506,6 +544,7 @@ sqlite3 /var/lib/gowa-manager/data/gowa.db "PRAGMA integrity_check;"
 
 1. Check free space: `df -h` / `Get-PSDrive`.
 2. Clean old GOWA versions: `POST /api/system/versions/cleanup {"keepCount": 3}`.
+   Versions that instances use are kept.
 3. Clean old backups (outside the data directory).
 
 ### Memory growing unbounded
@@ -515,7 +554,7 @@ sqlite3 /var/lib/gowa-manager/data/gowa.db "PRAGMA integrity_check;"
 
 ---
 
-## 9. Related Documents
+## 10. Related Documents
 
 - [GO_BACKEND_CANARY.md](GO_BACKEND_CANARY.md) — Cutover from Bun to Go
 - [GO_BACKEND_ROLLBACK.md](GO_BACKEND_ROLLBACK.md) — Rollback from Go to Bun

@@ -19,11 +19,16 @@ type Installer interface {
 }
 
 type Service struct {
-	dataDir       string
-	releases      ReleaseLister
-	ActiveVersion func() string
-	installer     Installer
+	dataDir  string
+	releases ReleaseLister
+	// InUse, when set, reports the versions instances run or would start
+	// with. Those are never removed.
+	InUse     func(context.Context) ([]string, error)
+	installer Installer
 }
+
+// ErrVersionInUse is returned when removing a version an instance needs.
+var ErrVersionInUse = errors.New("cannot remove a version that is used by an instance")
 
 func NewService(dataDir string, releases ReleaseLister) *Service {
 	if releases == nil {
@@ -145,7 +150,7 @@ func (s *Service) GetVersionsSize() (map[string]int64, error) {
 	return sizes, nil
 }
 
-func (s *Service) RemoveVersion(version string) error {
+func (s *Service) RemoveVersion(ctx context.Context, version string) error {
 	if version == "latest" {
 		return errors.New("cannot remove the latest version alias")
 	}
@@ -153,30 +158,37 @@ func (s *Service) RemoveVersion(version string) error {
 	if err != nil {
 		return err
 	}
-	if s.activeVersion() == version {
-		return fmt.Errorf("cannot remove active version %s", version)
+	used, err := s.inUse(ctx)
+	if err != nil {
+		return err
+	}
+	if used[version] {
+		return fmt.Errorf("%w: %s", ErrVersionInUse, version)
 	}
 	return os.RemoveAll(path)
 }
 
-func (s *Service) Cleanup(keepCount int) ([]string, error) {
+func (s *Service) Cleanup(ctx context.Context, keepCount int) ([]string, error) {
 	installed, err := s.GetInstalledVersions()
 	if err != nil {
 		return nil, err
 	}
-	active := s.activeVersion()
+	used, err := s.inUse(ctx)
+	if err != nil {
+		return nil, err
+	}
 	sort.SliceStable(installed, func(i, j int) bool { return installed[i].InstalledAt.After(installed[j].InstalledAt) })
 	removed := []string{}
 	kept := 0
 	for _, version := range installed {
-		if version.Version == active {
+		if used[version.Version] {
 			continue
 		}
 		if kept < keepCount {
 			kept++
 			continue
 		}
-		if err := s.RemoveVersion(version.Version); err != nil {
+		if err := s.RemoveVersion(ctx, version.Version); err != nil {
 			return removed, err
 		}
 		removed = append(removed, version.Version)
@@ -252,11 +264,23 @@ func (s *Service) resolveLatestVersionFromEntries(entries []os.DirEntry) string 
 	return versions[0]
 }
 
-func (s *Service) activeVersion() string {
-	if s.ActiveVersion == nil {
-		return ""
+// ResolveLatestInstalled returns the installed version that "latest" stands
+// for, or "" when none is installed.
+func (s *Service) ResolveLatestInstalled() string { return s.resolveLatestVersion() }
+
+func (s *Service) inUse(ctx context.Context) (map[string]bool, error) {
+	used := map[string]bool{}
+	if s.InUse == nil {
+		return used, nil
 	}
-	return s.ActiveVersion()
+	versions, err := s.InUse(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("find versions in use: %w", err)
+	}
+	for _, version := range versions {
+		used[version] = true
+	}
+	return used, nil
 }
 
 func binaryNameForRuntime() string {
@@ -287,18 +311,18 @@ func compareVersions(a, b string) int {
 // latestReleaseTag picks the highest semantic version from releases rather
 // than the most recently published one, so maintenance releases on an older
 // major line (e.g. GOWA v9.12.x published after v10.0.0) do not override the
-// latest major release.
+// latest major release. Prereleases are never the latest.
 func latestReleaseTag(releases []GitHubRelease) string {
-	if len(releases) == 0 {
-		return ""
-	}
-	latest := releases[0]
-	for _, release := range releases[1:] {
-		if compareVersions(release.TagName, latest.TagName) > 0 {
-			latest = release
+	latest := ""
+	for _, release := range releases {
+		if release.Prerelease {
+			continue
+		}
+		if latest == "" || compareVersions(release.TagName, latest) > 0 {
+			latest = release.TagName
 		}
 	}
-	return latest.TagName
+	return latest
 }
 
 func versionParts(version string) []int {

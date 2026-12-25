@@ -21,7 +21,7 @@ bun install
 # Dev – Vite on :5173
 bun run dev
 
-# Build for production (outputs to client/dist)
+# Build for production (outputs to ../public)
 bun run build
 
 # Preview production build
@@ -45,14 +45,14 @@ bun run dev:web    # frontend on :5173
 
 - **Entry**
   - `src/main.tsx` – React root, QueryClientProvider, etc.
-  - `src/App.tsx` – High-level layout and routing logic (if any).
+  - `src/App.tsx` – layout and routes; rarely visited pages are loaded with `lazy()`.
 - **Components**
   - `src/components/ui/*.tsx` – reusable primitives (button, card, dialog, input, etc.).
   - `src/pages/WorkspacePage.tsx` – root view: instance sidebar (or full-width table) + detail panel, state in the URL (`/instances/:id?tab=…`, `/?view=table`).
   - `src/components/workspace/*` – sidebar, table, summary, detail panel, WhatsApp login tab, embedded GOWA admin (`AdminFrame`), bulk actions.
   - `src/components/CommandPalette.tsx`, `src/components/UserMenu.tsx` – Ctrl/⌘K palette and avatar menu (theme, density).
   - `src/lib/instanceHealth.ts` – batch status polling (`GET /api/instances/status`), health/attention rules, lifecycle actions.
-  - `src/components/CreateInstanceDialog.tsx`, `EditInstanceDialog.tsx`, `VersionSelector.tsx`.
+  - `src/components/CreateInstanceDialog.tsx`, `VersionSelector.tsx`.
   - `src/components/CliFlags/**` – modular CLI flags sections (basic auth, webhooks, advanced options).
   - `src/components/LoginPage.tsx` – login UI.
 - **Lib & types**
@@ -64,9 +64,7 @@ bun run dev:web    # frontend on :5173
 ### 3.2 Data fetching & mutations
 
 - **DO**:
-  - Use **TanStack Query** (`useQuery`, `useMutation`) as in `InstanceCard.tsx`:
-    - Query instance status with key `['instance-status', id]`.
-    - Invalidate `['instances']` and status queries on mutations.
+  - Use **TanStack Query** (`useQuery`, `useMutation`). Instance status and lifecycle actions are already in `src/lib/instanceHealth.ts`; reuse its hooks.
   - Use `apiClient` methods instead of raw `fetch`:
 
     ```ts
@@ -85,12 +83,7 @@ bun run dev:web    # frontend on :5173
 - **Base primitives**
   - Use components from `src/components/ui`:
     - `Button`, `Card`, `Dialog`, `Input`, `Badge`, `Switch`, `Tooltip`, etc.
-- **Composition examples**
-  - ✅ **DO**: Follow `InstanceCard.tsx` as a reference for:
-    - Combining Lucide icons with Tailwind styling.
-    - Using `Card`, `CardHeader`, `CardContent`, `CardFooter`.
-    - Rendering dynamic state (running/stopped/error) with badges and progress bars.
-  - ✅ **DO**: Use `cn()` from `src/lib/utils.ts` to merge Tailwind classes.
+  - Merge classes with `cn()` from `src/lib/utils.ts`.
 
 - **Avoid**
   - ❌ Avoid duplicating UI styles when an existing `ui` component can be composed.
@@ -98,11 +91,6 @@ bun run dev:web    # frontend on :5173
 
 ### 3.4 Error & status handling
 
-- Instances:
-  - `InstanceCard.tsx`:
-    - Keeps `lastError` in local state; clears on successful actions.
-    - Shows error banner if `status.error_message` or `instance.error_message` present.
-    - Distinguishes `running`, `stopped`, and `error` for button sets.
 - **DO**:
   - Propagate backend `error_message` fields to the UI where appropriate.
   - Provide visible feedback (`Loader2` spinner, disabled buttons) during mutations.
@@ -122,7 +110,6 @@ bun run dev:web    # frontend on :5173
     - `src/lib/instanceHealth.ts` – instance lifecycle actions + status polling.
   - Dialogs:
     - `src/components/CreateInstanceDialog.tsx`
-    - `src/components/EditInstanceDialog.tsx`
   - Versions:
     - `src/components/VersionSelector.tsx`
   - Auth:
@@ -144,8 +131,7 @@ From `client/`:
 rg -n "export function .*" src/components
 
 # Find instance-related UI
-rg -n "InstanceCard" src/components
-rg -n "InstanceList" src/components
+ls src/components/workspace src/components/instance-detail
 
 # Find where API client is used
 rg -n "apiClient\." src
@@ -170,7 +156,7 @@ rg -n "VersionInfo" src/types
   - Keep this helper in sync with backend `Proxy.PREFIX`.
 - **State invalidation**
   - When adding new mutations, always invalidate relevant queries:
-    - Typically `['instances']` and any `['instance-status', id]` keys.
+    - Typically `['instances']` and `STATUSES_QUERY_KEY` from `src/lib/instanceHealth.ts`.
 
 ---
 
@@ -179,14 +165,9 @@ rg -n "VersionInfo" src/types
 From `client/`:
 
 ```bash
-# Build should pass
+bun run typecheck
 bun run build
+bun test
 ```
 
-From repo root (full-stack sanity):
-
-```bash
-bun run build:tsc && bun run build:production
-```
-
-(Once you add frontend tests with Vitest/Testing Library, extend this with `bun test` in `client/`.)
+From repo root, `bun run test:e2e:go` runs the browser tests against a fresh Go build.

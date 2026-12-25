@@ -2,7 +2,7 @@
 
 GOWA Manager is a Go backend (`cmd/`, `internal/`) with an embedded React SPA (`client/`). Bun is used only for frontend tooling and build scripts.
 
-Requirements: Go 1.24+, Bun.
+Requirements: Go 1.26+, Bun.
 
 ## Run locally
 
@@ -55,6 +55,9 @@ bun test scripts
 
 # Browser E2E against a freshly built Go backend (Playwright)
 bun run test:e2e:go
+
+# Known vulnerabilities in Go dependencies and the standard library
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 ```
 
 Tests are hermetic: each one uses its own temp data directory and free port, builds the manager from source, and only touches processes it started itself (processes are matched by exact executable path, never by name). A real GOWA Manager running on the same machine does not affect the results.
@@ -73,6 +76,7 @@ internal/
 ├── httpapi/           # HTTP routes and middleware
 ├── users/             # Users, sessions, API keys, setup flow
 ├── instances/         # Instance model, config, lifecycle
+├── maintenance/       # Settings of the scheduled jobs
 ├── supervisor/        # GOWA process management
 ├── versions/          # GOWA version download and storage
 ├── proxy/             # /app/{key} HTTP and WebSocket proxy

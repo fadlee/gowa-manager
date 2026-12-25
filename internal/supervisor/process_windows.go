@@ -200,14 +200,18 @@ func (p *windowsProcess) Stop(ctx context.Context) error {
 		return os.ErrInvalid
 	}
 	if processHandle := p.currentProcessHandle(); processHandle != 0 {
-		_, _, _ = procGenerateConsoleCtrlEvent.Call(windows.CTRL_BREAK_EVENT, uintptr(p.pid))
+		if sent, _, _ := procGenerateConsoleCtrlEvent.Call(windows.CTRL_BREAK_EVENT, uintptr(p.pid)); sent == 0 {
+			// The event cannot be delivered (no shared console), so
+			// waiting for a graceful exit would never succeed.
+			return p.Kill()
+		}
 	}
 	select {
 	case <-p.waitDone:
 		return p.waitErr
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(stopGracePeriod):
 		return p.Kill()
 	}
 }
@@ -499,7 +503,7 @@ func commandLineArgs(args []string) string {
 }
 
 func mergedEnvironment(env map[string]string) []string {
-	return mergeEnvironment(os.Environ(), env)
+	return mergeEnvironment(inheritedEnvironment(), env)
 }
 
 func mergeEnvironment(base []string, overrides map[string]string) []string {

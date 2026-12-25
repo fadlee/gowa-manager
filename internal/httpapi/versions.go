@@ -208,7 +208,11 @@ func (h *versionHandler) routes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.service.RemoveVersion(r.Context(), path); err != nil {
-		writeHTTPError(w, http.StatusInternalServerError, err)
+		status := http.StatusInternalServerError
+		if errors.Is(err, versions.ErrVersionInUse) {
+			status = http.StatusConflict
+		}
+		writeHTTPError(w, status, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"success": true, "message": "Successfully removed GOWA version " + path})
@@ -236,7 +240,7 @@ func (h *versionHandler) versionAvailable(w http.ResponseWriter, r *http.Request
 }
 
 func (h *versionHandler) writeVersionError(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrVersionInvalid) || strings.Contains(err.Error(), "cannot remove active version") || strings.Contains(err.Error(), "invalid version") {
+	if errors.Is(err, ErrVersionConflict) || errors.Is(err, ErrVersionInvalid) || strings.Contains(err.Error(), "invalid version") {
 		writeHTTPError(w, http.StatusBadRequest, err)
 		return
 	}

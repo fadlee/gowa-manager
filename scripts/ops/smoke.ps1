@@ -255,9 +255,9 @@ Invoke-GetCheck 'system_versions_installed' '/api/system/versions/installed' $tr
 # GET /api/system/auto-update/status - with Basic Auth, expect 200.
 Invoke-GetCheck 'system_autoupdate_status' '/api/system/auto-update/status' $true 200
 
-# GET /metrics - only if -Metrics flag passed; no auth, expect 200.
+# GET /metrics - only if -Metrics flag passed; with Basic Auth, expect 200.
 if ($Metrics) {
-  Invoke-GetCheck 'metrics' '/metrics' $false 200
+  Invoke-GetCheck 'metrics' '/metrics' $true 200
 }
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const crypto = require('crypto');
+const { pipeline } = require('stream/promises');
 const { spawn } = require('child_process');
 const os = require('os');
 
@@ -57,63 +59,73 @@ function getLatestVersion() {
   });
 }
 
-function downloadBinary(version) {
-  console.log(`Downloading ${BINARY_NAME} (${version})...`);
-  if (!fs.existsSync(CACHE_DIR)) {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-  }
-
-  const url = `https://github.com/${REPO}/releases/download/${version}/${BINARY_NAME}`;
-  const file = fs.createWriteStream(BINARY_PATH);
-
+// Requests url, following the redirect GitHub answers release downloads with.
+function get(url, redirects = 3) {
   return new Promise((resolve, reject) => {
-    const handleResponse = (res) => {
-      if (res.statusCode !== 200) {
-        reject(new Error(`Failed to download binary: ${res.statusCode}`));
-        return;
-      }
-
-      const totalLength = parseInt(res.headers['content-length'], 10);
-      let downloaded = 0;
-      let lastLogged = 0;
-
-      res.on('data', (chunk) => {
-        downloaded += chunk.length;
-        if (!isNaN(totalLength)) {
-          const percent = ((downloaded / totalLength) * 100).toFixed(1);
-          // Update only if changed significantly to avoid console spam or every chunk
-          if (Date.now() - lastLogged > 100 || downloaded === totalLength) {
-             process.stdout.write(`\rProgress: ${percent}% (${(downloaded / 1024 / 1024).toFixed(2)} MB)`);
-             lastLogged = Date.now();
-          }
-        } else {
-           process.stdout.write(`\rDownloaded: ${(downloaded / 1024 / 1024).toFixed(2)} MB`);
-        }
-      });
-
-      res.pipe(file);
-      file.on('finish', () => {
-        file.close(() => {
-          process.stdout.write('\n'); // New line after progress
-          if (process.platform !== 'win32') {
-            fs.chmodSync(BINARY_PATH, 0o755);
-          }
-          fs.writeFileSync(VERSION_FILE, version);
-          console.log('Download complete.');
-          resolve();
-        });
-      });
-    };
-
     https.get(url, (res) => {
-      if (res.statusCode === 302) {
-        // Handle redirect
-        https.get(res.headers.location, handleResponse).on('error', reject);
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume();
+        get(res.headers.location, redirects - 1).then(resolve, reject);
+      } else if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`Failed to download ${url}: ${res.statusCode}`));
       } else {
-        handleResponse(res);
+        resolve(res);
       }
     }).on('error', reject);
   });
+}
+
+// Returns the SHA-256 the release lists for this platform's binary.
+async function expectedChecksum(releaseUrl) {
+  let text = '';
+  for await (const chunk of await get(`${releaseUrl}/checksums-go.txt`)) text += chunk;
+  for (const line of text.split('\n')) {
+    const [hash, name] = line.trim().split(/\s+/);
+    if (name === BINARY_NAME) return hash;
+  }
+  throw new Error(`Release has no checksum for ${BINARY_NAME}`);
+}
+
+async function downloadBinary(version) {
+  console.log(`Downloading ${BINARY_NAME} (${version})...`);
+  fs.mkdirSync(CACHE_DIR, { recursive: true });
+
+  const releaseUrl = `https://github.com/${REPO}/releases/download/${version}`;
+  const expected = await expectedChecksum(releaseUrl);
+
+  // Download next to the cached binary and replace it only when the new one is
+  // complete and verified, so a failed update leaves a working version behind.
+  const tempPath = `${BINARY_PATH}.${process.pid}.tmp`;
+  try {
+    const res = await get(`${releaseUrl}/${BINARY_NAME}`);
+    const totalLength = parseInt(res.headers['content-length'], 10);
+    const hash = crypto.createHash('sha256');
+    let downloaded = 0;
+    let lastLogged = 0;
+    res.on('data', (chunk) => {
+      hash.update(chunk);
+      downloaded += chunk.length;
+      // Update only if changed significantly to avoid console spam
+      if (Date.now() - lastLogged > 100 || downloaded === totalLength) {
+        const megabytes = (downloaded / 1024 / 1024).toFixed(2);
+        process.stdout.write(isNaN(totalLength)
+          ? `\rDownloaded: ${megabytes} MB`
+          : `\rProgress: ${((downloaded / totalLength) * 100).toFixed(1)}% (${megabytes} MB)`);
+        lastLogged = Date.now();
+      }
+    });
+    await pipeline(res, fs.createWriteStream(tempPath, { mode: 0o755 }));
+    process.stdout.write('\n'); // New line after progress
+    if (hash.digest('hex') !== expected) {
+      throw new Error(`Checksum of ${BINARY_NAME} does not match the release`);
+    }
+    fs.renameSync(tempPath, BINARY_PATH);
+  } finally {
+    fs.rmSync(tempPath, { force: true });
+  }
+  fs.writeFileSync(VERSION_FILE, version);
+  console.log('Download complete.');
 }
 
 async function main() {
@@ -160,6 +172,11 @@ function runBinary() {
   const args = process.argv.slice(2);
   const child = spawn(BINARY_PATH, args, { stdio: 'inherit' });
   
+  // Let the manager finish stopping its instances. Ctrl+C already reaches it
+  // through the terminal; sending it again would force an immediate stop.
+  process.on('SIGINT', () => {});
+  process.on('SIGTERM', () => child.kill('SIGTERM'));
+
   child.on('close', (code) => {
     process.exit(code);
   });
