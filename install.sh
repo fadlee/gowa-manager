@@ -13,91 +13,76 @@ BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Configuration
-REPO="fadlee/gowa-manager" # Replace with your GitHub repo
+BASE_URL="https://github.com/fadlee/gowa-manager/releases/latest/download"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/bin}"
-BINARY_NAME="gowa-manager"
+
+fail() {
+    echo -e "${RED}❌ $1${NC}" >&2
+    exit 1
+}
 
 echo -e "${BLUE}🚀 GOWA Manager Installer${NC}"
 echo ""
 
 # Detect OS and architecture
-OS=""
-ARCH=""
+EXT=""
 
 case "$(uname -s)" in
     Darwin*)    OS="macos";;
     Linux*)     OS="linux";;
-    CYGWIN*|MINGW*|MSYS*) OS="windows";;
-    *)          echo -e "${RED}❌ Unsupported operating system: $(uname -s)${NC}"; exit 1;;
+    CYGWIN*|MINGW*|MSYS*) OS="windows"; EXT=".exe";;
+    *)          fail "Unsupported operating system: $(uname -s)";;
 esac
 
 case "$(uname -m)" in
-    x86_64|amd64)   ARCH="x64";;
+    x86_64|amd64)   ARCH="amd64";;
     arm64|aarch64)  ARCH="arm64";;
-    *)              echo -e "${RED}❌ Unsupported architecture: $(uname -m)${NC}"; exit 1;;
+    *)              fail "Unsupported architecture: $(uname -m)";;
 esac
 
-PLATFORM="${OS}-${ARCH}"
-if [ "$OS" = "windows" ]; then
-    BINARY_NAME="${BINARY_NAME}-${PLATFORM}.exe"
+ASSET="gowa-manager-${OS}-${ARCH}${EXT}"
+echo -e "${BLUE}📋 Detected platform: ${OS}-${ARCH}${NC}"
+
+# Download to a private temporary folder; only a verified binary is installed.
+TEMP_DIR=$(mktemp -d)
+trap 'rm -rf "$TEMP_DIR"' EXIT
+
+download() { # <file name>
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$TEMP_DIR/$1" "$BASE_URL/$1"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$TEMP_DIR/$1" "$BASE_URL/$1"
+    else
+        fail "Neither curl nor wget found. Please install one of them."
+    fi
+}
+
+echo -e "${BLUE}📥 Downloading ${ASSET} (latest release)...${NC}"
+download "$ASSET" || fail "Download failed: $BASE_URL/$ASSET"
+download checksums-go.txt || fail "Download failed: $BASE_URL/checksums-go.txt"
+
+echo -e "${BLUE}🔒 Verifying checksum...${NC}"
+EXPECTED=$(awk -v asset="$ASSET" '$2 == asset { print $1 }' "$TEMP_DIR/checksums-go.txt")
+if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL=$(sha256sum "$TEMP_DIR/$ASSET" | awk '{ print $1 }')
+elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL=$(shasum -a 256 "$TEMP_DIR/$ASSET" | awk '{ print $1 }')
 else
-    BINARY_NAME="${BINARY_NAME}-${PLATFORM}"
+    fail "Neither sha256sum nor shasum found; cannot verify the download."
+fi
+if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+    fail "Checksum of ${ASSET} does not match the release. Nothing was installed."
 fi
 
-echo -e "${BLUE}📋 Detected platform: ${PLATFORM}${NC}"
+echo -e "${BLUE}🧪 Testing the binary...${NC}"
+chmod +x "$TEMP_DIR/$ASSET"
+VERSION=$("$TEMP_DIR/$ASSET" --version) || fail "The binary does not run on this system. Nothing was installed."
 
-# Get latest release
-echo -e "${BLUE}🔍 Fetching latest release...${NC}"
-LATEST_URL="https://api.github.com/repos/${REPO}/releases/latest"
-RELEASE_DATA=$(curl -s "$LATEST_URL")
-
-if [ $? -ne 0 ]; then
-    echo -e "${RED}❌ Failed to fetch release information${NC}"
-    exit 1
-fi
-
-if command -v jq >/dev/null 2>&1; then
-    TAG_NAME=$(echo "$RELEASE_DATA" | jq -r '.tag_name')
-else
-    TAG_NAME=$(echo "$RELEASE_DATA" | grep '"tag_name":' | sed -E 's/.*"tag_name":\s*"([^"]+)",?/\1/')
-fi
-DOWNLOAD_URL="https://github.com/${REPO}/releases/download/${TAG_NAME}/${BINARY_NAME}"
-
-if [ -z "$TAG_NAME" ]; then
-    echo -e "${RED}❌ Could not determine latest version${NC}"
-    exit 1
-fi
-
-echo -e "${GREEN}✅ Latest version: ${TAG_NAME}${NC}"
-
-# Create install directory
 mkdir -p "$INSTALL_DIR"
-
-# Download binary
-TEMP_FILE="/tmp/${BINARY_NAME}"
-echo -e "${BLUE}📥 Downloading ${BINARY_NAME}...${NC}"
-echo "URL: $DOWNLOAD_URL"
-
-if command -v curl >/dev/null 2>&1; then
-    curl -L -o "$TEMP_FILE" "$DOWNLOAD_URL"
-elif command -v wget >/dev/null 2>&1; then
-    wget -O "$TEMP_FILE" "$DOWNLOAD_URL"
-else
-    echo -e "${RED}❌ Neither curl nor wget found. Please install one of them.${NC}"
-    exit 1
-fi
-
-if [ $? -ne 0 ]; then
-    echo -e "${RED}❌ Download failed${NC}"
-    exit 1
-fi
-
-# Move to install directory and make executable
-INSTALL_PATH="${INSTALL_DIR}/gowa-manager"
-mv "$TEMP_FILE" "$INSTALL_PATH"
-chmod +x "$INSTALL_PATH"
-
+INSTALL_PATH="${INSTALL_DIR}/gowa-manager${EXT}"
+mv -f "$TEMP_DIR/$ASSET" "$INSTALL_PATH"
 echo -e "${GREEN}✅ Installed to: ${INSTALL_PATH}${NC}"
+echo "$VERSION"
 
 # Check if install directory is in PATH
 if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
@@ -106,14 +91,6 @@ if [[ ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
     echo -e "${YELLOW}   Add this to your shell profile (~/.bashrc, ~/.zshrc, etc.):${NC}"
     echo -e "${BLUE}   export PATH=\"${INSTALL_DIR}:\$PATH\"${NC}"
     echo ""
-fi
-
-# Test installation
-echo -e "${BLUE}🧪 Testing installation...${NC}"
-if "$INSTALL_PATH" --help >/dev/null 2>&1 || true; then
-    echo -e "${GREEN}✅ Installation successful!${NC}"
-else
-    echo -e "${YELLOW}⚠️  Binary installed but may not work on this system${NC}"
 fi
 
 echo ""

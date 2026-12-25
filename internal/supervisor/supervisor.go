@@ -32,11 +32,13 @@ type exitStatuser interface {
 }
 
 type StartConfig struct {
-	InstanceID   int64
-	Path         string
-	Args         []string
-	Env          map[string]string
-	Dir          string
+	InstanceID int64
+	Path       string
+	Args       []string
+	Env        map[string]string
+	Dir        string
+	// Ready overrides the supervisor's readiness probe for this start.
+	Ready        ReadinessProbe
 	ReadyTimeout time.Duration
 	StopTimeout  time.Duration
 	StartedAt    time.Time
@@ -160,7 +162,13 @@ func (s *Supervisor) Start(ctx context.Context, config StartConfig) (ProcessSnap
 		exitDone <- err
 	}()
 	s.storeProcess(config.InstanceID, snapshot.Generation, proc, config.StopTimeout)
-	go s.handleExit(config.InstanceID, snapshot.Generation, snapshot, proc, exitDone)
+	// exitHandled is closed once the exit was reported, so a start that fails
+	// because the process exited returns after its exit reason is known.
+	exitHandled := make(chan struct{})
+	go func(started ProcessSnapshot) {
+		defer close(exitHandled)
+		s.handleExit(started.InstanceID, started.Generation, started, proc, exitDone)
+	}(snapshot)
 
 	readyTimeout := config.ReadyTimeout
 	if readyTimeout <= 0 {
@@ -169,10 +177,15 @@ func (s *Supervisor) Start(ctx context.Context, config StartConfig) (ProcessSnap
 	readyCtx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
 	readyErr := make(chan error, 1)
-	go func() { readyErr <- s.ready(readyCtx, snapshot) }()
+	ready := s.ready
+	if config.Ready != nil {
+		ready = config.Ready
+	}
+	go func() { readyErr <- ready(readyCtx, snapshot) }()
 
 	select {
 	case err := <-waitDone:
+		<-exitHandled
 		return ProcessSnapshot{}, fmt.Errorf("%w: %v", ErrProcessExited, err)
 	case err := <-readyErr:
 		if err != nil {
@@ -198,6 +211,7 @@ func (s *Supervisor) Start(ctx context.Context, config StartConfig) (ProcessSnap
 		if !earlyExitGrace.Stop() {
 			<-earlyExitGrace.C
 		}
+		<-exitHandled
 		return ProcessSnapshot{}, fmt.Errorf("%w: %v", ErrProcessExited, err)
 	case <-earlyExitGrace.C:
 	}

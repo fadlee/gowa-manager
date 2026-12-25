@@ -367,7 +367,7 @@ func TestSmoke_MetricsFlag(t *testing.T) {
 	bin := managerBinary(t)
 	port := freePort(t)
 	cmd := exec.Command(bin, "--port", fmt.Sprint(port), "--data-dir", dataDir)
-	cmd.Env = append(os.Environ(), "GOWA_METRICS_ENABLED=1")
+	cmd.Env = append(os.Environ(), "GOWA_METRICS_ENABLED=1", "ADMIN_USERNAME=admin", "ADMIN_PASSWORD=password")
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start manager: %v", err)
 	}
@@ -388,9 +388,7 @@ func TestSmoke_MetricsFlag(t *testing.T) {
 		"--metrics",
 	})
 
-	// The metrics check should be present.  It may pass or fail depending
-	// on whether the metrics endpoint is reachable, but the check must
-	// exist in the output.
+	// The endpoint needs a login, so this also proves the script sends one.
 	checks, ok := r.JSON["checks"].([]any)
 	if !ok {
 		t.Fatalf("checks not an array: %v", r.JSON["checks"])
@@ -403,6 +401,9 @@ func TestSmoke_MetricsFlag(t *testing.T) {
 		}
 		if m["name"] == "metrics" {
 			found = true
+			if m["status"] != "pass" {
+				t.Fatalf("metrics check = %v, want pass", m)
+			}
 		}
 	}
 	if !found {

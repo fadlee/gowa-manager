@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeft, ArrowUpCircle, ChevronDown, Clock, Play, RotateCcw, Square } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { flagsFromConfig } from '../../lib/basicAuth'
@@ -6,17 +6,19 @@ import type { InstanceAction } from '../../lib/instanceHealth'
 import type { Instance } from '../../types'
 import { Button } from '../ui/button'
 import { OverviewSection } from '../instance-detail/OverviewSection'
-import { ApiSection } from '../instance-detail/ApiSection'
-import { SettingsSection } from '../instance-detail/SettingsSection'
-import { FilesSection } from '../instance-detail/FilesSection'
-import { LogsSection } from '../instance-detail/LogsSection'
-import { AnalyticsSection } from '../instance-detail/AnalyticsSection'
 import { BasicAuthBadge, BasicAuthWarning } from '../BasicAuthRequirement'
 import { ConfirmDialog, StatusPill } from './primitives'
 import { formatUptime, versionLabel, versionTitle, type InstanceRowData } from './model'
 import { WhatsAppLoginSection } from './WhatsAppLoginSection'
 import { AdminFrame } from './AdminFrame'
 import { InstanceNameEditor } from './InstanceNameEditor'
+
+// Tabs other than the first one are loaded when they are opened.
+const ApiSection = lazy(() => import('../instance-detail/ApiSection').then(m => ({ default: m.ApiSection })))
+const SettingsSection = lazy(() => import('../instance-detail/SettingsSection').then(m => ({ default: m.SettingsSection })))
+const FilesSection = lazy(() => import('../instance-detail/FilesSection').then(m => ({ default: m.FilesSection })))
+const LogsSection = lazy(() => import('../instance-detail/LogsSection').then(m => ({ default: m.LogsSection })))
+const AnalyticsSection = lazy(() => import('../instance-detail/AnalyticsSection').then(m => ({ default: m.AnalyticsSection })))
 
 export const DETAIL_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -166,11 +168,13 @@ export function InstanceDetailPanel({ row, tab, pending, onTabChange, onAction, 
             </Button>
           </div>
         )}
-        {tab === 'analytics' && <AnalyticsSection instance={instance} />}
-        {tab === 'logs' && <LogsSection instance={instance} />}
-        {tab === 'api' && <ApiSection instance={instance} />}
-        {tab === 'files' && <FilesSection instance={instance} />}
-        {tab === 'settings' && <SettingsSection key={instance.id} instance={instance} onDeleted={onDeleted} />}
+        <Suspense fallback={<div className="min-h-[50vh]" aria-busy="true" />}>
+          {tab === 'analytics' && <AnalyticsSection instance={instance} />}
+          {tab === 'logs' && <LogsSection instance={instance} />}
+          {tab === 'api' && <ApiSection instance={instance} />}
+          {tab === 'files' && <FilesSection instance={instance} />}
+          {tab === 'settings' && <SettingsSection key={instance.id} instance={instance} onDeleted={onDeleted} />}
+        </Suspense>
       </div>
 
       {adminLoaded && running && <AdminFrame instance={instance} className={showAdmin ? 'flex' : 'hidden'} />}

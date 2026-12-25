@@ -84,6 +84,12 @@ async function createInstanceViaUI(page: Page, name: string): Promise<string> {
 test.describe('Go backend E2E', () => {
   test.describe.configure({ mode: 'serial' });
 
+  // The UI asks GitHub for the newest manager release. Answer that here, so the
+  // tests do not depend on the network or on GitHub's rate limit.
+  test.beforeEach(async ({ context }) => {
+    await context.route('https://api.github.com/**', (route) => route.fulfill({ json: { tag_name: 'v0.0.1' } }));
+  });
+
   test('login and logout', async ({ page }) => {
     const health = createHealthTracker();
     health.attach(page);
@@ -496,6 +502,23 @@ test.describe('Go backend E2E', () => {
     await client.deleteInstance(instance.id);
 
     health.assert(expect);
+  });
+
+  test('maintenance settings are saved', async ({ page }) => {
+    await login(page);
+    await page.goto(`${baseURL}/settings`);
+
+    const form = page.locator('form').filter({ has: page.getByRole('switch', { name: 'Update GOWA automatically' }) });
+    const autoUpdate = form.getByRole('switch', { name: 'Update GOWA automatically' });
+    await expect(autoUpdate).toBeChecked();
+    await autoUpdate.click();
+    await form.getByLabel('Keep media for').fill('7');
+    await form.getByRole('button', { name: 'Save' }).click();
+    await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    await page.reload();
+    await expect(autoUpdate).not.toBeChecked();
+    await expect(form.getByLabel('Keep media for')).toHaveValue('7');
   });
 
   test('no console errors or API 5xx across full flow', async ({ page }) => {

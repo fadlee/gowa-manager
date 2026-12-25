@@ -36,4 +36,10 @@ describe('CI workflow triggers', () => {
     expect(workflow).not.toContain('go test -race ./...')
     expect(workflow).not.toContain('go test -race ./test/ops/...')
   })
+  test('release builds only after the test matrix passed', async () => {
+    const workflow = await readFile('.github/workflows/release.yml', 'utf8')
+
+    expect(extractSection(workflow, '  tests:', '  build:')).toContain('uses: ./.github/workflows/go-test.yml')
+    expect(extractSection(workflow, '  build:', '    steps:')).toContain('needs: tests')
+  })
 })

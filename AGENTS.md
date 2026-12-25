@@ -3,7 +3,7 @@
 ## 1. Project Snapshot
 
 - **Repo type**: Full-stack project (Go backend, React + Vite frontend).
-- **Primary stack**: Go 1.24, SQLite, React 18, Vite, TailwindCSS, TanStack Query, Bun (frontend tooling only).
+- **Primary stack**: Go 1.26, SQLite, React 18, Vite, TailwindCSS, TanStack Query, Bun (frontend tooling only).
 - **Structure**: Go backend in `cmd/` + `internal/`, SPA frontend in `client/`. Each has its own AGENTS file.
 - **Rule**: Always check the **nearest `AGENTS.md`** to the file you’re editing.
 

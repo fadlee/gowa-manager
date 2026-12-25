@@ -53,10 +53,9 @@ type ReconcilerOptions struct {
 }
 
 // Reconciler restarts instances that were marked running when the manager
-// previously exited. Because reliably adopting arbitrary orphan processes
-// across platforms is not feasible, the manager instead records the state it
-// can prove (the persisted status) and restarts previously-running instances
-// under new ownership. Rows with status stopped/failed are left untouched.
+// previously exited. A normal shutdown stops the processes and keeps the
+// persisted status, and processes left behind by a crashed manager are stopped
+// before the reconciler runs, so every such instance needs a new process. Rows with status stopped/failed are left untouched.
 type Reconciler struct {
 	lister      InstanceLister
 	starter     InstanceStarter
@@ -86,7 +85,7 @@ func NewReconciler(opts ReconcilerOptions) *Reconciler {
 }
 
 // Reconcile lists all instances and restarts every one whose persisted
-// status is "running". Restarts run with bounded concurrency. A failure to
+// status is "running" (or "starting"). Restarts run with bounded concurrency. A failure to
 // start one instance (missing version, unavailable port, supervisor error)
 // is logged and does not block the others; the underlying starter persists
 // a "failed" status for that instance.
@@ -107,7 +106,8 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 
 	var running []instances.Instance
 	for _, item := range items {
-		if item.Status == "running" {
+		// "starting" is left behind when the manager died during a start.
+		if item.Status == "running" || item.Status == "starting" {
 			running = append(running, item)
 		}
 	}

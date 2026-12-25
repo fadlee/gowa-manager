@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -21,6 +23,7 @@ import (
 	"github.com/fadlee/gowa-manager/internal/httpapi"
 	"github.com/fadlee/gowa-manager/internal/instancelogs"
 	"github.com/fadlee/gowa-manager/internal/instances"
+	"github.com/fadlee/gowa-manager/internal/maintenance"
 	"github.com/fadlee/gowa-manager/internal/monitoring"
 	"github.com/fadlee/gowa-manager/internal/observability"
 	"github.com/fadlee/gowa-manager/internal/ownership"
@@ -150,13 +153,13 @@ func Run(ctx context.Context, opts Options) error {
 	db, ok := dbFromCloser(dbCloser)
 	deps := httpapi.Dependencies{Logger: logger, StaticFS: staticassets.FS()}
 	if ok {
-		builtDeps, err := buildDeps(ctx, httpDepsOptions{DB: db, DataDir: opts.Config.DataDir, Logger: logger, MetricsEnabled: opts.Config.MetricsEnabled, AdminUsername: opts.Config.AdminUsername, AdminPassword: opts.Config.AdminPassword, AdminLinkSecret: opts.Config.AdminLinkSecret})
+		builtDeps, err := buildDeps(ctx, httpDepsOptions{DB: db, DataDir: opts.Config.DataDir, Logger: logger, MetricsEnabled: opts.Config.MetricsEnabled, AdminUsername: opts.Config.AdminUsername, AdminPassword: opts.Config.AdminPassword, AdminLinkSecret: opts.Config.AdminLinkSecret, TrustedProxies: opts.Config.TrustedProxies})
 		if err != nil {
 			return err
 		}
 		deps = builtDeps
 	} else if opts.BuildHTTPDeps != nil {
-		builtDeps, err := buildDeps(ctx, httpDepsOptions{DataDir: opts.Config.DataDir, Logger: logger, MetricsEnabled: opts.Config.MetricsEnabled, AdminUsername: opts.Config.AdminUsername, AdminPassword: opts.Config.AdminPassword, AdminLinkSecret: opts.Config.AdminLinkSecret})
+		builtDeps, err := buildDeps(ctx, httpDepsOptions{DataDir: opts.Config.DataDir, Logger: logger, MetricsEnabled: opts.Config.MetricsEnabled, AdminUsername: opts.Config.AdminUsername, AdminPassword: opts.Config.AdminPassword, AdminLinkSecret: opts.Config.AdminLinkSecret, TrustedProxies: opts.Config.TrustedProxies})
 		if err != nil {
 			return err
 		}
@@ -164,7 +167,14 @@ func Run(ctx context.Context, opts Options) error {
 	} else {
 		return errors.New("database handle does not expose sqlite connection")
 	}
-	if !opts.Config.SkipStartupInstall {
+	// The ownership lock is held and nothing has been started yet, so any
+	// process running a GOWA binary of this data directory is a leftover.
+	if stopped, err := supervisor.StopOrphans(ctx, filepath.Join(opts.Config.DataDir, "bin")); err != nil {
+		logger.Error("failed to stop leftover instance processes", "error", err)
+	} else if stopped > 0 {
+		logger.Warn("stopped instance processes left behind by a previous manager", "count", stopped)
+	}
+	if !opts.Config.SkipStartupInstall && startupInstallWanted(deps) {
 		installStartupVersion(ctx, deps, logger)
 	}
 
@@ -177,7 +187,9 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.OnReadiness != nil {
 		opts.OnReadiness(readiness)
 	}
-	server := &http.Server{Handler: httpapi.New(deps)}
+	// No read or write timeout: log streams, proxied uploads, and WebSockets
+	// may stay open for a long time.
+	server := &http.Server{Handler: httpapi.New(deps), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- server.Serve(ln)
@@ -237,11 +249,9 @@ func Run(ctx context.Context, opts Options) error {
 	case <-opts.ForceShutdown:
 		force = true
 	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			cancelReconcile()
-			<-reconcileDone
-			return err
-		}
+		// The server failed. Shut everything else down in order; the error
+		// is collected below.
+		errCh <- err
 	}
 
 	// --- Shutdown: unready -> stop HTTP intake -> cancel schedulers -> drain ->
@@ -251,6 +261,9 @@ func Run(ctx context.Context, opts Options) error {
 	// 1. Mark not-ready so /api/ready returns 503 during drain.
 	readiness.SetNotReady()
 	emit("unready")
+	if children, ok := deps.InstanceLifecycle.(childProcesses); ok {
+		children.BeginShutdown()
+	}
 
 	// 2. Stop HTTP intake and drain in-flight requests. server.Shutdown
 	//    closes the listener (stopping new connections) and waits for active
@@ -298,16 +311,28 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	emit("runtime-connections-closed")
 
-	// 7. Child-process policy: children are LEFT RUNNING on shutdown
-	//    (orphaned). Reconciliation picks them up on the next start. The
-	//    supervisor's exit callbacks are guarded by the reconcile-done wait
-	//    above so they do not race with DB close. No explicit StopAll/KillAll
-	//    is invoked.
+	// 7. Stop the instance processes while the DB is still open. Their saved
+	//    status stays "running", so the next start brings them back. A second
+	//    signal, or running out of time, kills them instead.
+	if children, ok := deps.InstanceLifecycle.(childProcesses); ok {
+		stopCtx, cancel := context.WithTimeout(context.Background(), childStopTimeout)
+		if force {
+			cancel()
+		} else if opts.ForceShutdown != nil {
+			go func() {
+				select {
+				case <-opts.ForceShutdown:
+					cancel()
+				case <-stopCtx.Done():
+				}
+			}()
+		}
+		if err := children.Shutdown(stopCtx); err != nil {
+			logger.Error("failed to stop all instances", "error", err)
+		}
+		cancel()
+	}
 	emit("child-policy")
-	//
-	//    NOTE: if a future policy requires stopping children on shutdown,
-	//    iterate running instances and call lifecycle.Stop here, BEFORE DB
-	//    close, and wait for supervisor operations to quiesce.
 
 	// Collect the server error from errCh. By this point server.Shutdown or
 	// server.Close has returned, which means server.Serve has also returned
@@ -340,6 +365,18 @@ type httpDepsOptions struct {
 	AdminPassword  string
 	// AdminLinkSecret overrides the persisted magic admin link secret.
 	AdminLinkSecret string
+	TrustedProxies  []netip.Prefix
+}
+
+// childStopTimeout bounds stopping the instance processes on shutdown. It is
+// longer than the supervisor's grace period before it kills a process.
+const childStopTimeout = 10 * time.Second
+
+// childProcesses is implemented by the instance lifecycle that owns the GOWA
+// processes.
+type childProcesses interface {
+	BeginShutdown()
+	Shutdown(context.Context) error
 }
 
 func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependencies, error) {
@@ -361,6 +398,7 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 	lifecycleCallbacks := &appLifecycleCallbacks{repo: repo, cache: deviceClient, monitor: processMonitor}
 	processSupervisor := supervisor.New(supervisor.SupervisorConfig{StatusCallback: lifecycleCallbacks.PersistSupervisorStatus, ExitCallback: lifecycleCallbacks.PersistSupervisorExit})
 	lifecycle := instances.NewLifecycleService(instances.LifecycleOptions{Repository: repo, Filesystem: filesystem, PortAllocator: portAllocator, PortChecker: appPortChecker{}, VersionResolver: appVersionResolver{service: versionService}, Supervisor: processSupervisor, DeviceCache: deviceClient, Monitor: processMonitor, Logs: logStore, Logger: opts.Logger})
+	versionService.InUse = versionsInUse(repo, versionService, lifecycle)
 	// The supervisor is built before the lifecycle service, so its callbacks
 	// are bound now: exit handling needs the lifecycle's log store and logger.
 	lifecycleCallbacks.lifecycle = lifecycle
@@ -373,6 +411,11 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 		return httpapi.Dependencies{}, fmt.Errorf("initialize analytics: %w", err)
 	}
 
+	maintenanceSettings, err := maintenance.NewStore(ctx, opts.DB.SQL, opts.Logger)
+	if err != nil {
+		return httpapi.Dependencies{}, err
+	}
+
 	// Build the auto-update scheduler service. It is wired into deps.AutoUpdate
 	// so the HTTP /api/system/auto-update/* routes surface real status, and
 	// started/stopped by the lifecycle orchestrator (buildDefaultSchedulers).
@@ -382,6 +425,7 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 		Lister:    repo,
 		Restarter: lifecycleRestarterAdapter{service: lifecycle},
 		Logger:    opts.Logger,
+		Enabled:   func() bool { return maintenanceSettings.Settings().AutoUpdateEnabled },
 	})
 
 	// Opt-in observability collector. Disabled by default; the /metrics
@@ -429,11 +473,44 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 		InstanceDirResolver: filesystem,
 		Metrics:             metrics,
 		Users:               userService,
+		TrustedProxies:      opts.TrustedProxies,
+		Maintenance:         maintenanceSettings,
 		HTTPProxy:           proxy.NewHTTPProxy(targetResolver, magicAuth, nil),
 		WSBridge:            proxy.NewWSBridge(targetResolver, magicAuth, proxy.NewRegistry()),
 		MagicAuth:           magicAuth,
 		InstanceLookup:      repo,
 	}, nil
+}
+
+// versionsInUse lists the versions that instances run now or would start
+// with: a pinned version, or the installed one "latest" resolves to.
+func versionsInUse(repo instances.Repository, service *versions.Service, lifecycle *instances.LifecycleService) func(context.Context) ([]string, error) {
+	return func(ctx context.Context) ([]string, error) {
+		items, err := repo.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		used := lifecycle.RunningVersions()
+		for _, item := range items {
+			version := item.GOWAVersion
+			if version == "" || version == "latest" {
+				version = service.ResolveLatestInstalled()
+			}
+			used = append(used, version)
+		}
+		return used, nil
+	}
+}
+
+// startupInstallWanted reports whether to install the latest GOWA at startup.
+// With auto-update turned off that would be an update by the back door, so
+// then only a first version is installed.
+func startupInstallWanted(deps httpapi.Dependencies) bool {
+	if deps.Maintenance == nil || deps.Maintenance.Settings().AutoUpdateEnabled || deps.Versions == nil {
+		return true
+	}
+	installed, err := deps.Versions.GetInstalledVersions()
+	return err == nil && len(installed) == 0
 }
 
 func installStartupVersion(ctx context.Context, deps httpapi.Dependencies, logger *slog.Logger) {
@@ -479,6 +556,10 @@ func (a appHTTPLifecycle) Restart(ctx context.Context, id int64) (httpapi.Instan
 func (a appHTTPLifecycle) Status(ctx context.Context, id int64) (httpapi.InstanceStatus, error) {
 	return toHTTPInstanceStatus(a.service.Status(ctx, id))
 }
+
+func (a appHTTPLifecycle) BeginShutdown() { a.service.BeginShutdown() }
+
+func (a appHTTPLifecycle) Shutdown(ctx context.Context) error { return a.service.Shutdown(ctx) }
 
 type appServiceLifecycle struct{ service *instances.LifecycleService }
 
@@ -550,12 +631,12 @@ func (a versionServiceAdapter) GetVersionsSize() (map[string]int64, error) {
 	return a.service.GetVersionsSize()
 }
 
-func (a versionServiceAdapter) RemoveVersion(_ context.Context, version string) error {
-	return a.service.RemoveVersion(version)
+func (a versionServiceAdapter) RemoveVersion(ctx context.Context, version string) error {
+	return a.service.RemoveVersion(ctx, version)
 }
 
-func (a versionServiceAdapter) Cleanup(_ context.Context, keepCount int) ([]string, error) {
-	return a.service.Cleanup(keepCount)
+func (a versionServiceAdapter) Cleanup(ctx context.Context, keepCount int) ([]string, error) {
+	return a.service.Cleanup(ctx, keepCount)
 }
 
 // lifecycleRestarterAdapter adapts instances.LifecycleService.Restart, which
@@ -648,10 +729,18 @@ func buildDefaultSchedulers(interval time.Duration) func(context.Context, httpap
 			if deps.InstanceDirResolver != nil {
 				resolver = depsDirResolver{svc: deps.InstanceDirResolver}
 			}
+			var policy func() (bool, time.Duration)
+			if deps.Maintenance != nil {
+				policy = func() (bool, time.Duration) {
+					settings := deps.Maintenance.Settings()
+					return settings.MediaCleanupEnabled, time.Duration(settings.MediaRetentionDays) * 24 * time.Hour
+				}
+			}
 			cleanup := scheduler.NewCleanup(scheduler.CleanupOptions{
 				Lister:   lister,
 				Resolver: resolver,
 				Logger:   deps.Logger,
+				Policy:   policy,
 			})
 			cleanupJob = func(ctx context.Context) error {
 				_, err := cleanup.Run(ctx)

@@ -73,6 +73,10 @@ ps aux | grep gowa
 Get-Process | Where-Object { $_.ProcessName -like "*gowa*" }
 ```
 
+A Go manager stops its instances when it shuts down, and stops processes left
+behind by a killed manager when it starts. Orphans that remain while a manager
+is running are therefore unexpected.
+
 **Action:** Stop all manager processes. Roll back. If process state is
 ambiguous (unclear which PID is the real manager), use
 `--override-ambiguous-state` on the rollback script **only** after manually
@@ -156,7 +160,7 @@ your deployment (e.g., >1% of requests return 5xx).
 # Monitor logs for 5xx
 journalctl -u gowa-manager --since "5 minutes ago" | grep "5[0-9][0-9]"
 # Or check /metrics if enabled
-curl http://localhost:3000/metrics | grep error
+curl -u admin:<password> http://localhost:3000/metrics | grep error
 ```
 
 **Action:** Roll back if the error rate exceeds your threshold and is not

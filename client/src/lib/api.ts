@@ -20,6 +20,7 @@ import type {
   UpdateUserRequest,
   AppVersionResponse,
   AnalyticsSettings,
+  MaintenanceSettings,
   ResourceHistory,
   ResourceRange,
 } from '../types';
@@ -235,6 +236,18 @@ class ApiClient {
 
   async getResourceHistory(id: number, range: ResourceRange): Promise<ResourceHistory> {
     return this.request<ResourceHistory>(`/instances/${id}/resource-history?range=${range}`);
+  }
+
+  // Settings of the scheduled jobs
+  async getMaintenanceSettings(): Promise<MaintenanceSettings> {
+    return this.request<MaintenanceSettings>('/system/maintenance/settings');
+  }
+
+  async updateMaintenanceSettings(settings: MaintenanceSettings): Promise<MaintenanceSettings> {
+    return this.request<MaintenanceSettings>('/system/maintenance/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
   }
 
   // Resource analytics settings

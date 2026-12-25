@@ -15,18 +15,34 @@ import (
 // instance, other test packages, or the shell running the tests.
 // Best-effort; errors are ignored.
 func KillByExecutable(path string) {
+	for _, p := range processesByExecutable(path) {
+		_ = p.Kill()
+	}
+}
+
+// FindByExecutable returns the PIDs of every process whose executable is
+// exactly path.
+func FindByExecutable(path string) []int32 {
+	var pids []int32
+	for _, p := range processesByExecutable(path) {
+		pids = append(pids, p.Pid)
+	}
+	return pids
+}
+
+func processesByExecutable(path string) []*process.Process {
 	want := canonicalPath(path)
 	procs, err := process.Processes()
 	if err != nil {
-		return
+		return nil
 	}
+	var matches []*process.Process
 	for _, p := range procs {
-		exe, err := p.Exe()
-		if err != nil || canonicalPath(exe) != want {
-			continue
+		if exe, err := p.Exe(); err == nil && canonicalPath(exe) == want {
+			matches = append(matches, p)
 		}
-		_ = p.Kill()
 	}
+	return matches
 }
 
 func canonicalPath(path string) string {

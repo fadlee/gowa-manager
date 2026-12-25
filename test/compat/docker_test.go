@@ -121,12 +121,15 @@ func startContainer(t *testing.T, volumeName string) *containerInfo {
 	// the latest GOWA binary from GitHub releases on startup, which would make
 	// the test depend on GitHub API availability and rate limits. The version
 	// download is tested separately with mocks (TestRunInstallsLatestVersion).
+	user, pass := adminCreds()
 	cmd := exec.CommandContext(ctx,
 		"docker", "run", "-d",
 		"--name", volumeName,
 		"-p", "3000",
 		"-v", volumeName+":/app/data",
 		"-e", "GOWA_SKIP_STARTUP_INSTALL=true",
+		"-e", "ADMIN_USERNAME="+user,
+		"-e", "ADMIN_PASSWORD="+pass,
 		testImage,
 	)
 	out, err := cmd.CombinedOutput()

@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity } from 'lucide-react'
+import { Activity, Wrench } from 'lucide-react'
 import { apiClient } from '../lib/api'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Switch } from '../components/ui/switch'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 import { toast } from '../components/ui/use-toast'
-import type { AnalyticsSettings } from '../types'
+import type { AnalyticsSettings, MaintenanceSettings } from '../types'
 
 const ANALYTICS_SETTINGS_KEY = ['analytics-settings']
 
@@ -104,10 +104,104 @@ function AnalyticsSettingsCard() {
   )
 }
 
+const MAINTENANCE_SETTINGS_KEY = ['maintenance-settings']
+// Mirrors the bound enforced by the server (internal/maintenance/settings.go).
+const MAX_MEDIA_RETENTION_DAYS = 365
+
+function MaintenanceSettingsCard() {
+  const queryClient = useQueryClient()
+  const { data, isLoading } = useQuery({
+    queryKey: MAINTENANCE_SETTINGS_KEY,
+    queryFn: () => apiClient.getMaintenanceSettings(),
+  })
+  const [form, setForm] = useState<MaintenanceSettings | null>(null)
+  useEffect(() => {
+    if (data) setForm(data)
+  }, [data])
+
+  const mutation = useMutation({
+    mutationFn: (settings: MaintenanceSettings) => apiClient.updateMaintenanceSettings(settings),
+    onSuccess: saved => {
+      queryClient.setQueryData(MAINTENANCE_SETTINGS_KEY, saved)
+      toast({ title: 'Settings saved', description: 'Maintenance uses the new settings now.', variant: 'success' })
+    },
+    onError: (error: Error) => toast({ title: 'Failed to save settings', description: error.message, variant: 'error' }),
+  })
+
+  const days = form?.mediaRetentionDays ?? 0
+  const invalid = !Number.isInteger(days) || days < 0 || days > MAX_MEDIA_RETENTION_DAYS
+  const dirty = !!form && !!data && JSON.stringify(form) !== JSON.stringify(data)
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-lg"><Wrench className="h-5 w-5" />Maintenance</CardTitle>
+        <CardDescription>What the manager does on its own in the background.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {isLoading || !form ? (
+          <div className="h-48 animate-pulse rounded-md bg-gray-100 dark:bg-gray-800" aria-busy="true" />
+        ) : (
+          <form
+            className="space-y-5"
+            onSubmit={event => {
+              event.preventDefault()
+              if (!invalid) mutation.mutate(form)
+            }}
+          >
+            <label className="flex items-center justify-between gap-4">
+              <span>
+                <span className="block text-sm font-medium text-gray-900 dark:text-white">Update GOWA automatically</span>
+                <span className="block text-sm text-gray-500 dark:text-gray-400">Installs new GOWA releases and restarts running instances that use the latest version. When off, you install versions yourself.</span>
+              </span>
+              <Switch checked={form.autoUpdateEnabled} onCheckedChange={autoUpdateEnabled => setForm({ ...form, autoUpdateEnabled })} aria-label="Update GOWA automatically" />
+            </label>
+            <label className="flex items-center justify-between gap-4">
+              <span>
+                <span className="block text-sm font-medium text-gray-900 dark:text-white">Delete old media every day</span>
+                <span className="block text-sm text-gray-500 dark:text-gray-400">Runs at midnight UTC and removes media files that instances downloaded.</span>
+              </span>
+              <Switch checked={form.mediaCleanupEnabled} onCheckedChange={mediaCleanupEnabled => setForm({ ...form, mediaCleanupEnabled })} aria-label="Delete old media every day" />
+            </label>
+            <div className="space-y-1">
+              <label htmlFor="mediaRetentionDays" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Keep media for</label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="mediaRetentionDays"
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  max={MAX_MEDIA_RETENTION_DAYS}
+                  step={1}
+                  disabled={!form.mediaCleanupEnabled}
+                  value={Number.isNaN(days) ? '' : days}
+                  onChange={event => setForm({ ...form, mediaRetentionDays: event.target.valueAsNumber })}
+                  aria-invalid={invalid}
+                  aria-describedby="mediaRetentionDays-help"
+                  className="w-32"
+                />
+                <span className="text-sm text-gray-600 dark:text-gray-400">days</span>
+              </div>
+              <p id="mediaRetentionDays-help" className={invalid ? 'text-sm text-red-600 dark:text-red-400' : 'text-sm text-gray-500 dark:text-gray-400'}>
+                {invalid ? `Enter a whole number from 0 to ${MAX_MEDIA_RETENTION_DAYS}.` : 'With 0, all media is deleted at every cleanup.'}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button type="submit" disabled={!dirty || invalid || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
+              {dirty && <Button type="button" variant="outline" onClick={() => data && setForm(data)}>Reset</Button>}
+            </div>
+          </form>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function SettingsPage() {
   return (
     <div className="px-4 py-8 mx-auto space-y-6 max-w-4xl sm:px-6 lg:px-8">
       <h2 className="text-2xl font-semibold text-gray-900 dark:text-white">Settings</h2>
+      <MaintenanceSettingsCard />
       <AnalyticsSettingsCard />
     </div>
   )

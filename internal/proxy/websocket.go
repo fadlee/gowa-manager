@@ -342,6 +342,7 @@ func prepareWSHeaders(incoming http.Header, instance instances.Instance, injectA
 			out[h] = append(out[h], vals...)
 		}
 	}
+	removeManagerCookie(out)
 	if injectAuth && out.Get("Authorization") == "" {
 		if authHeader := GetInstanceBasicAuthHeader(instance); authHeader != "" {
 			out.Set("Authorization", authHeader)

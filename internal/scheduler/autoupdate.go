@@ -43,6 +43,9 @@ type AutoUpdateOptions struct {
 	Now       func() time.Time
 	After     func(time.Duration) <-chan time.Time
 	OnCheck   func()
+	// Enabled, when set, is asked before every scheduled check. Manual checks
+	// ignore it.
+	Enabled func() bool
 }
 
 // autoUpdateState is the mutable, mutex-protected internal status. Times are
@@ -81,6 +84,7 @@ type AutoUpdate struct {
 	now       func() time.Time
 	after     func(time.Duration) <-chan time.Time
 	onCheck   func()
+	enabled   func() bool
 
 	mu       sync.Mutex
 	state    autoUpdateState
@@ -106,7 +110,12 @@ func NewAutoUpdate(opts AutoUpdateOptions) *AutoUpdate {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	enabled := opts.Enabled
+	if enabled == nil {
+		enabled = func() bool { return true }
+	}
 	return &AutoUpdate{
+		enabled:   enabled,
 		versions:  opts.Versions,
 		installer: opts.Installer,
 		lister:    opts.Lister,
@@ -124,12 +133,16 @@ func NewAutoUpdate(opts AutoUpdateOptions) *AutoUpdate {
 func (a *AutoUpdate) Status(context.Context) (httpapi.AutoUpdateStatus, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	nextCheck := a.state.nextCheck
+	if !a.enabled() {
+		nextCheck = time.Time{}
+	}
 	return httpapi.AutoUpdateStatus{
 		LastCheck:     formatTimePtr(a.state.lastCheck),
 		LastUpdate:    formatTimePtr(a.state.lastUpdate),
 		LatestVersion: formatStrPtr(a.state.latestVersion),
 		IsChecking:    a.checking.Load(),
-		NextCheck:     formatTimePtr(a.state.nextCheck),
+		NextCheck:     formatTimePtr(nextCheck),
 	}, nil
 }
 
@@ -324,6 +337,10 @@ func (a *AutoUpdate) Stop() {
 // guard, but Check also has its own overlapping-run prevention (atomic
 // CompareAndSwap) so a manual Check concurrent with a scheduled tick is safe.
 func (a *AutoUpdate) job(ctx context.Context) error {
+	if !a.enabled() {
+		a.updateNextCheck()
+		return nil
+	}
 	_, _ = a.Check(ctx)
 	return nil
 }

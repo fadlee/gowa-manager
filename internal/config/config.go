@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -21,6 +22,9 @@ type Config struct {
 	AdminLinkSecret    string
 	DataDir            string
 	SkipStartupInstall bool
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For header is
+	// used to tell clients apart when limiting failed logins.
+	TrustedProxies []netip.Prefix
 	// MetricsEnabled controls the opt-in /metrics observability endpoint.
 	// Disabled by default for safety; enable via GOWA_METRICS_ENABLED=1.
 	MetricsEnabled bool
@@ -55,6 +59,7 @@ func Parse(args []string, getenv func(string) string) (Config, Action, error) {
 		MetricsEnabled:     envBool(getenv("GOWA_METRICS_ENABLED")),
 		Verbose:            envBool(getenv("GOWA_VERBOSE")),
 	}
+	trustedProxies := getenv("TRUSTED_PROXIES")
 	args = stripDuplicatedExecutable(args)
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
@@ -120,6 +125,13 @@ func Parse(args []string, getenv func(string) string) (Config, Action, error) {
 			}
 			cfg.DataDir = value
 			i = next
+		case "--trusted-proxies":
+			value, next, err := valueArg(args, i, arg)
+			if err != nil {
+				return cfg, action, err
+			}
+			trustedProxies = value
+			i = next
 		case "--verbose":
 			cfg.Verbose = true
 		case "--password":
@@ -139,7 +151,32 @@ func Parse(args []string, getenv func(string) string) (Config, Action, error) {
 			return cfg, action, fmt.Errorf("❌ Unexpected argument: %s\nUse --help to see usage information", arg)
 		}
 	}
-	return cfg, action, nil
+	var err error
+	cfg.TrustedProxies, err = parseTrustedProxies(trustedProxies)
+	return cfg, action, err
+}
+
+// parseTrustedProxies parses a comma-separated list of IP addresses and CIDR
+// ranges.
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	var proxies []netip.Prefix
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if addr, err := netip.ParseAddr(item); err == nil {
+			addr = addr.Unmap()
+			proxies = append(proxies, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		prefix, err := netip.ParsePrefix(item)
+		if err != nil {
+			return nil, fmt.Errorf("❌ Invalid trusted proxy: %s. Use IP addresses or CIDR ranges separated by commas.", item)
+		}
+		proxies = append(proxies, prefix.Masked())
+	}
+	return proxies, nil
 }
 
 func HelpText() string {
@@ -156,6 +193,7 @@ OPTIONS:
   -u, --admin-username <user>    Initial superadmin username (only used while no users exist)
   -P, --admin-password <pass>    Initial superadmin password (only used while no users exist)
   -d, --data-dir <path>          Data directory (default: ./data)
+      --trusted-proxies <list>   Reverse proxy IPs/CIDRs whose X-Forwarded-For is trusted
       --verbose                  Detailed log output (default: off)
   -h, --help                     Show this help message
   -v, --version                  Show version information
@@ -177,7 +215,8 @@ ENVIRONMENT VARIABLES:
   ADMIN_PASSWORD    Initial superadmin password (only used while no users exist)
   ADMIN_LINK_SECRET Secret for magic admin links (default: random, stored in DB)
   DATA_DIR          Data directory
-  GOWA_METRICS_ENABLED  Enable loopback-only /metrics endpoint (0/1)
+  TRUSTED_PROXIES   Reverse proxy IPs/CIDRs, comma-separated (default: none)
+  GOWA_METRICS_ENABLED  Enable /metrics (loopback only, needs a manager login) (0/1)
   GOWA_SKIP_STARTUP_INSTALL  Skip automatic latest GOWA install on startup (0/1)
   GOWA_VERBOSE               Detailed log output, same as --verbose (0/1)
 Note: Command line arguments take precedence over environment variables.

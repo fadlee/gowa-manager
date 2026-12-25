@@ -261,16 +261,13 @@ func TestRunShutdownSetsNotReadyBeforeDrain(t *testing.T) {
 			return &fakeSchedulers{events: &[]string{}}, nil
 		},
 		Listen: func(network, address string) (net.Listener, error) {
-			ln, err := net.Listen(network, "127.0.0.1:0")
-			if err == nil {
-				close(started)
-			}
-			return ln, err
+			return net.Listen(network, "127.0.0.1:0")
 		},
 		OnReadiness: func(r *httpapi.AtomicReadiness) {
 			rmu.Lock()
 			readiness = r
 			rmu.Unlock()
+			close(started)
 		},
 	}
 	errCh := make(chan error, 1)
@@ -1098,4 +1095,41 @@ func withTestAuth(next http.Handler) http.Handler {
 		r.SetBasicAuth(testAdminUser, testAdminPass)
 		next.ServeHTTP(w, r)
 	})
+}
+
+func TestVersionsInUseProtectsPinnedAndLatest(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	db, err := database.Open(ctx, dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	deps, err := buildHTTPDeps(ctx, httpDepsOptions{DB: db, DataDir: dataDir, AdminUsername: testAdminUser, AdminPassword: testAdminPass})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, version := range []string{"v1.0.0", "v2.0.0", "v3.0.0"} {
+		dir := filepath.Join(dataDir, "bin", "versions", version)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"gowa", "gowa.exe"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	repo := instances.NewSQLiteRepository(db.SQL)
+	for i, version := range []string{"v1.0.0", "latest"} {
+		port := 9000 + i
+		if _, err := repo.Create(ctx, instances.CreateInput{Key: "K" + version, Name: version, Port: &port, Config: "{}", GOWAVersion: version}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for version, wantErr := range map[string]error{"v1.0.0": versions.ErrVersionInUse, "v3.0.0": versions.ErrVersionInUse, "v2.0.0": nil} {
+		if err := deps.Versions.RemoveVersion(ctx, version); !errors.Is(err, wantErr) {
+			t.Errorf("RemoveVersion(%s) = %v, want %v", version, err, wantErr)
+		}
+	}
 }

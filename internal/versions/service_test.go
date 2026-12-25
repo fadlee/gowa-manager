@@ -296,7 +296,7 @@ func TestVersionPathValidationRejectsTraversal(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	if err := service.RemoveVersion(filepath.Join("..", "..", "outside")); err == nil {
+	if err := service.RemoveVersion(context.Background(), filepath.Join("..", "..", "outside")); err == nil {
 		t.Fatalf("RemoveVersion(traversal) error = nil, want error")
 	}
 	if _, err := os.Stat(marker); err != nil {
@@ -329,27 +329,27 @@ func TestGetVersionsSizeReturnsInstalledSizes(t *testing.T) {
 func TestRemoveVersionRejectsLatestAndActiveVersion(t *testing.T) {
 	dataDir := t.TempDir()
 	service := NewService(dataDir, nil)
-	service.ActiveVersion = func() string { return "v1.0.0" }
+	service.InUse = func(context.Context) ([]string, error) { return []string{"v1.0.0"}, nil }
 	writeBinary(t, dataDir, "v1.0.0", []byte("binary"), time.Now())
 
-	if err := service.RemoveVersion("latest"); err == nil {
+	if err := service.RemoveVersion(context.Background(), "latest"); err == nil {
 		t.Fatalf("RemoveVersion(latest) error = nil, want error")
 	}
-	if err := service.RemoveVersion("v1.0.0"); err == nil {
-		t.Fatalf("RemoveVersion(active) error = nil, want error")
+	if err := service.RemoveVersion(context.Background(), "v1.0.0"); !errors.Is(err, ErrVersionInUse) {
+		t.Fatalf("RemoveVersion(in use) error = %v, want ErrVersionInUse", err)
 	}
 }
 
 func TestCleanupKeepsNewestByInstalledAtAndProtectsActiveVersion(t *testing.T) {
 	dataDir := t.TempDir()
 	service := NewService(dataDir, nil)
-	service.ActiveVersion = func() string { return "v1.0.0" }
+	service.InUse = func(context.Context) ([]string, error) { return []string{"v1.0.0"}, nil }
 	base := time.Now()
 	writeBinary(t, dataDir, "v1.0.0", []byte("active"), base.Add(-3*time.Hour))
 	writeBinary(t, dataDir, "v2.0.0", []byte("newest"), base)
 	writeBinary(t, dataDir, "v1.5.0", []byte("old"), base.Add(-2*time.Hour))
 
-	removed, err := service.Cleanup(1)
+	removed, err := service.Cleanup(context.Background(), 1)
 	if err != nil {
 		t.Fatalf("Cleanup() error = %v", err)
 	}
@@ -390,4 +390,11 @@ func binaryName() string {
 		return "gowa.exe"
 	}
 	return "gowa"
+}
+
+func TestLatestIgnoresPrereleases(t *testing.T) {
+	releases := []GitHubRelease{{TagName: "v2.0.0-rc1", Prerelease: true}, {TagName: "v1.0.0"}, {TagName: "v1.1.0"}}
+	if got := latestReleaseTag(releases); got != "v1.1.0" {
+		t.Fatalf("latestReleaseTag = %q, want v1.1.0", got)
+	}
 }

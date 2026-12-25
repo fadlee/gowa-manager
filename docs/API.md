@@ -59,10 +59,10 @@ curl -X POST http://localhost:3000/api/instances \
 | GET | `/api/system/versions/installed` | Installed versions. |
 | GET | `/api/system/versions/available?limit=10` | Versions available on GitHub. |
 | POST | `/api/system/versions/install` | Install a version: `{ "version": "v7.5.1" }`. |
-| DELETE | `/api/system/versions/{version}` | Remove an installed version. |
+| DELETE | `/api/system/versions/{version}` | Remove an installed version. Returns `409` while an instance uses it. |
 | GET | `/api/system/versions/{version}/available` | Check whether a version is installed. |
 | GET | `/api/system/versions/usage` | Disk usage per version. |
-| POST | `/api/system/versions/cleanup` | Keep only the newest versions: `{ "keepCount": 3 }`. |
+| POST | `/api/system/versions/cleanup` | Keep only the newest versions: `{ "keepCount": 3 }`. Versions that instances use are kept. |
 
 ## System
 
@@ -77,6 +77,8 @@ curl -X POST http://localhost:3000/api/instances \
 | GET | `/api/system/auto-update/instances` | Auto-update state per instance. |
 | GET | `/api/system/analytics/settings` | Resource analytics settings: `enabled`, `sampleIntervalSeconds` (10–300), `rawRetentionHours` (1–168), `rollupRetentionDays` (1–365). |
 | PUT | `/api/system/analytics/settings` | Save resource analytics settings (superadmin only, same body as above). Takes effect at once. |
+| GET | `/api/system/maintenance/settings` | Scheduled job settings: `autoUpdateEnabled`, `mediaCleanupEnabled`, `mediaRetentionDays` (0–365; `0` removes files at every cleanup run). |
+| PUT | `/api/system/maintenance/settings` | Save scheduled job settings (superadmin only, same body as above). `auto-update/check` keeps working when automatic updates are off. |
 
 ## Account (session or Basic only, not API keys)
 
@@ -109,4 +111,4 @@ curl -X POST http://localhost:3000/api/instances \
 
 ## Metrics
 
-`/metrics` serves Prometheus metrics when `GOWA_METRICS_ENABLED=1`. It only answers requests from loopback addresses.
+`/metrics` serves Prometheus metrics when `GOWA_METRICS_ENABLED=1`. It only answers requests from loopback addresses, and they need an API key or HTTP Basic like the rest of the API.

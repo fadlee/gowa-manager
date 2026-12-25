@@ -1,5 +1,5 @@
 import type { CliFlags } from '../../types'
-import { FLAG_SECTIONS, type FlagSectionId } from '../../lib/settingsSections'
+import type { FlagSectionId } from '../../lib/settingsSections'
 import { BasicAuthSection } from './BasicAuthSection'
 import { WebhooksSection } from './WebhooksSection'
 import { MessagingSection } from './MessagingSection'
@@ -39,27 +39,4 @@ export function CliFlagsSection({ section, flags, onChange, gowaVersion }: CliFl
     case 'system':
       return <SystemSection flags={flags} updateFlag={updateFlag} />
   }
-}
-
-interface CliFlagsProps {
-  flags: CliFlags
-  onChange: (flags: CliFlags) => void
-  gowaVersion?: string
-}
-
-// CliFlagsComponent stacks every section, for forms without section navigation.
-export function CliFlagsComponent({ flags, onChange, gowaVersion }: CliFlagsProps) {
-  return (
-    <div className="space-y-8">
-      {FLAG_SECTIONS.map((section) => (
-        <section key={section.id} className="space-y-4">
-          <div>
-            <h3 className="text-base font-semibold text-gray-900 dark:text-white">{section.title}</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400">{section.description}</p>
-          </div>
-          <CliFlagsSection section={section.id} flags={flags} onChange={onChange} gowaVersion={gowaVersion} />
-        </section>
-      ))}
-    </div>
-  )
 }

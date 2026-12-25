@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	_ "modernc.org/sqlite"
@@ -16,10 +17,15 @@ type DB struct {
 }
 
 func Open(ctx context.Context, dataDir string) (*DB, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	// The directory holds password hashes, session tokens, and WhatsApp
+	// sessions. An existing directory keeps the mode its owner chose.
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory %q: %w", dataDir, err)
 	}
 	dbPath := filepath.Join(dataDir, "gowa.db")
+	if err := restrictToOwner(dbPath); err != nil {
+		return nil, fmt.Errorf("protect sqlite %q: %w", dbPath, err)
+	}
 	sqlDB, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", dbPath, err)
@@ -35,6 +41,26 @@ func Open(ctx context.Context, dataDir string) (*DB, error) {
 		return nil, fmt.Errorf("migrate sqlite %q: %w", dbPath, err)
 	}
 	return &DB{SQL: sqlDB}, nil
+}
+
+// restrictToOwner makes the database file readable by its owner only, creating
+// it when needed. SQLite gives its journal files the mode of the database.
+func restrictToOwner(path string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o077 == 0 || runtime.GOOS == "windows" {
+		return nil
+	}
+	// Best effort: some network file systems do not support modes.
+	_ = file.Chmod(0o600)
+	return nil
 }
 
 func (d *DB) IntegrityCheck(ctx context.Context) error {

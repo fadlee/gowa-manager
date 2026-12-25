@@ -1,6 +1,8 @@
 package config
 
 import (
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -186,5 +188,23 @@ func TestParseResetPassword(t *testing.T) {
 	}
 	if _, _, err := Parse([]string{"--password", "x"}, env(nil)); err == nil {
 		t.Fatal("expected --password to be rejected outside reset-password")
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	cfg, _, err := Parse(nil, env(map[string]string{"TRUSTED_PROXIES": "127.0.0.1, 10.1.2.3/8,::1"}))
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	want := []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32"), netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("::1/128")}
+	if !slices.Equal(cfg.TrustedProxies, want) {
+		t.Fatalf("TrustedProxies = %v, want %v", cfg.TrustedProxies, want)
+	}
+	cfg, _, err = Parse([]string{"--trusted-proxies", "192.0.2.1"}, env(map[string]string{"TRUSTED_PROXIES": "bad"}))
+	if err != nil || len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "192.0.2.1/32" {
+		t.Fatalf("flag: TrustedProxies = %v, error = %v", cfg.TrustedProxies, err)
+	}
+	if _, _, err := Parse(nil, env(map[string]string{"TRUSTED_PROXIES": "proxy.local"})); err == nil {
+		t.Fatal("invalid proxy: error = nil")
 	}
 }

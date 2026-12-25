@@ -524,8 +524,11 @@ func toInstanceResponse(item instances.Instance) instanceResponse {
 	return instanceResponse{ID: item.ID, Key: item.Key, Name: item.Name, Port: item.Port, Status: item.Status, Config: item.Config, GOWAVersion: item.GOWAVersion, ErrorMessage: item.ErrorMessage, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
 }
 
+// maxJSONBody bounds JSON request bodies. Instance configs are the largest.
+const maxJSONBody = 1 << 20
+
 func decodeJSON(r *http.Request, dest any) error {
-	decoder := json.NewDecoder(r.Body)
+	decoder := json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxJSONBody))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dest); err != nil {
 		return err

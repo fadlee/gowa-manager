@@ -38,11 +38,14 @@ type CleanupOptions struct {
 	Resolver DirResolver
 	Logger   *slog.Logger
 	Now      func() time.Time
+	// Policy, when set, is asked at every run whether to clean up and how
+	// long to keep files. The default deletes all of them.
+	Policy func() (enabled bool, retention time.Duration)
 }
 
 // Cleanup removes JPEG files from each instance's storages/ directory and
-// all entries from each instance's statics/media/ directory. It mirrors the
-// legacy Bun CleanupScheduler: missing directories are no-ops, per-file
+// all entries from each instance's statics/media/ directory, except those
+// modified within the retention period. Missing directories are no-ops, per-file
 // errors are logged and skipped, and a failure for one instance does not
 // stop the others.
 type Cleanup struct {
@@ -50,6 +53,7 @@ type Cleanup struct {
 	resolver DirResolver
 	logger   *slog.Logger
 	now      func() time.Time
+	policy   func() (bool, time.Duration)
 }
 
 // NewCleanup builds a Cleanup job from opts.
@@ -62,7 +66,12 @@ func NewCleanup(opts CleanupOptions) *Cleanup {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	policy := opts.Policy
+	if policy == nil {
+		policy = func() (bool, time.Duration) { return true, 0 }
+	}
 	return &Cleanup{
+		policy:   policy,
 		lister:   opts.Lister,
 		resolver: opts.Resolver,
 		logger:   logger,
@@ -76,6 +85,18 @@ func NewCleanup(opts CleanupOptions) *Cleanup {
 // counted but never abort the whole run.
 func (c *Cleanup) Run(ctx context.Context) (CleanupResult, error) {
 	start := c.now()
+	enabled, retention := c.policy()
+	if !enabled {
+		c.logger.Info("cleanup: disabled in settings, skipping")
+		return CleanupResult{}, nil
+	}
+	expired := func(e os.DirEntry) bool {
+		if retention <= 0 {
+			return true
+		}
+		info, err := e.Info()
+		return err == nil && start.Sub(info.ModTime()) >= retention
+	}
 	items, err := c.lister.List(ctx)
 	if err != nil {
 		return CleanupResult{}, err
@@ -86,7 +107,7 @@ func (c *Cleanup) Run(ctx context.Context) (CleanupResult, error) {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-		n, err := c.cleanupInstance(ctx, inst)
+		n, err := c.cleanupInstance(ctx, inst, expired)
 		if err != nil {
 			errs++
 			c.logger.Warn("cleanup: instance failed", "id", inst.ID, "name", inst.Name, "error", err)
@@ -103,7 +124,7 @@ func (c *Cleanup) Run(ctx context.Context) (CleanupResult, error) {
 	return res, nil
 }
 
-func (c *Cleanup) cleanupInstance(ctx context.Context, inst instances.Instance) (int, error) {
+func (c *Cleanup) cleanupInstance(ctx context.Context, inst instances.Instance, expired func(os.DirEntry) bool) (int, error) {
 	dir, err := c.resolver.InstanceDir(inst.ID)
 	if err != nil {
 		return 0, fmt.Errorf("resolve instance dir: %w", err)
@@ -116,15 +137,15 @@ func (c *Cleanup) cleanupInstance(ctx context.Context, inst instances.Instance) 
 	if err != nil {
 		return 0, err
 	}
-	jpegs := c.cleanStorageJpegs(ctx, storageDir)
-	media := c.cleanMediaFiles(ctx, mediaDir)
+	jpegs := c.cleanStorageJpegs(ctx, storageDir, expired)
+	media := c.cleanMediaFiles(ctx, mediaDir, expired)
 	return jpegs + media, nil
 }
 
-// cleanStorageJpegs deletes *.jpg and *.jpeg files (case-insensitive) from
+// cleanStorageJpegs deletes expired *.jpg and *.jpeg files (case-insensitive) from
 // dir. Subdirectories are never deleted even if their name ends in .jpg.
 // Missing dir => 0. Per-file errors are logged and skipped.
-func (c *Cleanup) cleanStorageJpegs(ctx context.Context, dir string) int {
+func (c *Cleanup) cleanStorageJpegs(ctx context.Context, dir string, expired func(os.DirEntry) bool) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -144,6 +165,9 @@ func (c *Cleanup) cleanStorageJpegs(ctx context.Context, dir string) int {
 		if !strings.HasSuffix(name, ".jpg") && !strings.HasSuffix(name, ".jpeg") {
 			continue
 		}
+		if !expired(e) {
+			continue
+		}
 		path := filepath.Join(dir, e.Name())
 		if err := os.Remove(path); err != nil {
 			if !os.IsNotExist(err) {
@@ -156,10 +180,11 @@ func (c *Cleanup) cleanStorageJpegs(ctx context.Context, dir string) int {
 	return n
 }
 
-// cleanMediaFiles deletes every entry (files and subdirectories) from dir.
+// cleanMediaFiles deletes every expired entry (files and subdirectories) from
+// dir.
 // Subdirectories are removed recursively and counted as a single deletion
 // unit. Missing dir => 0. Per-entry errors are logged and skipped.
-func (c *Cleanup) cleanMediaFiles(ctx context.Context, dir string) int {
+func (c *Cleanup) cleanMediaFiles(ctx context.Context, dir string, expired func(os.DirEntry) bool) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -171,6 +196,9 @@ func (c *Cleanup) cleanMediaFiles(ctx context.Context, dir string) int {
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
 			return n
+		}
+		if !expired(e) {
+			continue
 		}
 		path := filepath.Join(dir, e.Name())
 		if e.IsDir() {

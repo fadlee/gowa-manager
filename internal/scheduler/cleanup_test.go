@@ -555,3 +555,40 @@ func TestRunner_ContextCancellation(t *testing.T) {
 		t.Fatalf("Stop did not return after context cancellation")
 	}
 }
+
+func TestCleanup_PolicyKeepsRecentFilesAndCanDisable(t *testing.T) {
+	base := t.TempDir()
+	dir := setupInstance(t, base, 1)
+	now := time.Now()
+	oldMedia, newMedia := filepath.Join(dir, "statics", "media", "old.mp4"), filepath.Join(dir, "statics", "media", "new.mp4")
+	oldJPEG, newJPEG := filepath.Join(dir, "storages", "old.jpg"), filepath.Join(dir, "storages", "new.jpg")
+	for _, path := range []string{oldMedia, newMedia, oldJPEG, newJPEG} {
+		writeFile(t, path)
+	}
+	for _, path := range []string{oldMedia, oldJPEG} {
+		if err := os.Chtimes(path, now, now.Add(-8*24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enabled := false
+	c := NewCleanup(CleanupOptions{
+		Lister:   &fakeLister{items: []instances.Instance{{ID: 1}}},
+		Resolver: &fakeResolver{base: base},
+		Policy:   func() (bool, time.Duration) { return enabled, 7 * 24 * time.Hour },
+	})
+
+	if _, err := c.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(t, oldMedia) || !exists(t, oldJPEG) {
+		t.Fatal("disabled cleanup deleted files")
+	}
+	enabled = true
+	res, err := c.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Deleted != 2 || exists(t, oldMedia) || exists(t, oldJPEG) || !exists(t, newMedia) || !exists(t, newJPEG) {
+		t.Fatalf("deleted = %d, want only the two old files gone", res.Deleted)
+	}
+}

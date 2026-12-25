@@ -12,7 +12,6 @@
 ## 2. Entry points (`index.tsx`)
 
 - `CliFlagsSection({ section, flags, onChange })` renders one section. Used by the instance Settings tab (`components/instance-detail/SettingsSection.tsx`), which adds section navigation, the save bar, the unsaved-changes guard and the command preview.
-- `CliFlagsComponent({ flags, onChange })` stacks all sections with headings, for forms without navigation (`EditInstanceDialog`).
 - Sections receive `updateFlag(key, value)`; use `updateFlags(partial)` when one action changes several keys (stale-closure bug otherwise).
 
 ## 3. Adding a flag

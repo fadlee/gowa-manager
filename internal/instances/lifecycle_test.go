@@ -494,7 +494,15 @@ type fakeLifecycleRepo struct {
 	instances map[int64]Instance
 }
 
-func (r *fakeLifecycleRepo) List(context.Context) ([]Instance, error) { return nil, nil }
+func (r *fakeLifecycleRepo) List(context.Context) ([]Instance, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	items := make([]Instance, 0, len(r.instances))
+	for _, item := range r.instances {
+		items = append(items, item)
+	}
+	return items, nil
+}
 func (r *fakeLifecycleRepo) FindByKey(context.Context, string) (Instance, error) {
 	return Instance{}, ErrNotFound
 }

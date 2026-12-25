@@ -4,17 +4,19 @@ import { useAuth } from './lib/auth'
 import { apiClient } from './lib/api'
 import { LoginPage, SetupPage } from './components/LoginPage'
 import { WorkspacePage } from './pages/WorkspacePage'
-import { AccountPage } from './pages/AccountPage'
-import { UsersPage } from './pages/UsersPage'
-import { SettingsPage } from './pages/SettingsPage'
 import { Toaster } from './components/ui/toaster'
 import { BellRing, MessagesSquare, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { CommandPalette } from './components/CommandPalette'
 import { UserMenu } from './components/UserMenu'
 import { VersionUpdateBanner } from './components/VersionUpdateBanner'
 import { hasNewerVersion } from './lib/version'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './components/ui/tooltip'
+
+// Rarely visited pages are loaded on demand to keep the first load small.
+const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })))
+const UsersPage = lazy(() => import('./pages/UsersPage').then(m => ({ default: m.UsersPage })))
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })))
 
 function App() {
   const { isLoading: authLoading, needsSetup, user, isAuthenticated, logout } = useAuth();
@@ -133,13 +135,15 @@ function App() {
         </div>
       </header>
 
-      <Routes>
-        <Route path="/" element={<WorkspacePage />} />
-        <Route path="/instances/:id" element={<WorkspacePage />} />
-        <Route path="/account" element={<AccountPage />} />
-        <Route path="/users" element={isSuperadmin ? <UsersPage /> : <Navigate to="/" replace />} />
-        <Route path="/settings" element={isSuperadmin ? <SettingsPage /> : <Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<div className="min-h-[50vh]" aria-busy="true" />}>
+        <Routes>
+          <Route path="/" element={<WorkspacePage />} />
+          <Route path="/instances/:id" element={<WorkspacePage />} />
+          <Route path="/account" element={<AccountPage />} />
+          <Route path="/users" element={isSuperadmin ? <UsersPage /> : <Navigate to="/" replace />} />
+          <Route path="/settings" element={isSuperadmin ? <SettingsPage /> : <Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isSuperadmin={isSuperadmin} />
       <Toaster />

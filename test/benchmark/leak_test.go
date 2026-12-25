@@ -57,7 +57,12 @@ type leakSnapshot struct {
 // queryGoroutines fetches the goroutine count from the Go backend's /metrics
 // endpoint (requires GOWA_METRICS_ENABLED=1).
 func queryGoroutines(baseURL string) (int, error) {
-	resp, err := http.Get(baseURL + "/metrics")
+	req, err := http.NewRequest(http.MethodGet, baseURL+"/metrics", nil)
+	if err != nil {
+		return 0, err
+	}
+	req.SetBasicAuth(benchAdminUser, benchAdminPass)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -422,6 +427,9 @@ func waitForInstanceStatus(t *testing.T, be *benchBackend, id int64, want string
 // This test requires the Go backend's /metrics endpoint (enabled via
 // GOWA_METRICS_ENABLED=1) to read goroutine counts.
 func TestLeakDetection(t *testing.T) {
+	if raceDetectorEnabled() {
+		t.Skip("the race detector's own memory use breaks the RSS threshold")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
