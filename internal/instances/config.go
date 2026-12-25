@@ -2,6 +2,8 @@ package instances
 
 import (
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -121,12 +123,17 @@ func nonEmptyTrimmed(values []string) []string {
 }
 
 func ProcessArgs(config InstanceConfig, port int) []string {
-	return replacePort(configArgs(config), strconv.Itoa(port))
+	return configArgs(config, strconv.Itoa(port))
 }
 
-// configArgs is the GOWA command line of a config, with the PORT
-// placeholder still in place.
-func configArgs(config InstanceConfig) []string {
+// portPlaceholder stands for the instance's port in the args of a config. It
+// must be a word of its own, so SUPPORT and REPORT are left alone.
+var portPlaceholder = regexp.MustCompile(`\bPORT\b`)
+
+// configArgs is the GOWA command line of a config, with portText in place of
+// the PORT placeholder. Flags have no placeholder: their values, such as
+// passwords and webhook URLs, are passed on as they are.
+func configArgs(config InstanceConfig, portText string) []string {
 	args := []string{}
 	switch value := config.Args.(type) {
 	case []string:
@@ -142,14 +149,10 @@ func configArgs(config InstanceConfig) []string {
 			}
 		}
 	}
-	return append(args, FlagsToArgs(config.Flags)...)
-}
-
-func replacePort(args []string, portText string) []string {
 	for i, arg := range args {
-		args[i] = strings.ReplaceAll(arg, "PORT", portText)
+		args[i] = portPlaceholder.ReplaceAllLiteralString(arg, portText)
 	}
-	return args
+	return append(args, FlagsToArgs(config.Flags)...)
 }
 
 func ParseEnvironmentVars(config InstanceConfig, port int, base map[string]string) map[string]string {
@@ -165,6 +168,56 @@ func ParseEnvironmentVars(config InstanceConfig, port int, base map[string]strin
 		mergeEnvValue(env, config.EnvVars)
 	}
 	return env
+}
+
+// ValidateConfig reports the first field of a submitted config that could not
+// be used, wrapped in ErrInvalidConfig. Reading a stored config skips such
+// fields, so without this check they would be lost without a word. Unknown
+// fields are fine. Values are not part of the error: they may be secrets.
+func ValidateConfig(configString string) error {
+	if strings.TrimSpace(configString) == "" {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(configString), &raw); err != nil || raw == nil {
+		return fmt.Errorf("%w: it must be a JSON object", ErrInvalidConfig)
+	}
+	if !decodesTo[string](raw["args"]) && !decodesTo[[]string](raw["args"]) {
+		return fmt.Errorf("%w: args must be a string or a list of strings", ErrInvalidConfig)
+	}
+	for _, name := range []string{"env", "envVars"} {
+		if !decodesTo[string](raw[name]) && !decodesTo[map[string]string](raw[name]) {
+			return fmt.Errorf("%w: %s must be an object with string values", ErrInvalidConfig, name)
+		}
+	}
+	if !decodesTo[map[string]json.RawMessage](raw["flags"]) {
+		return fmt.Errorf("%w: flags must be an object", ErrInvalidConfig)
+	}
+	var flags map[string]json.RawMessage
+	_ = json.Unmarshal(raw["flags"], &flags)
+	for _, group := range []struct {
+		names []string
+		valid func(json.RawMessage) bool
+		want  string
+	}{
+		{[]string{"accountValidation", "autoMarkRead", "debug", "webhookIncludeOutgoing"}, decodesTo[bool], "true or false"},
+		{[]string{"os", "autoReply", "basePath", "webhookSecret"}, decodesTo[string], "a string"},
+		{[]string{"webhooks", "disabledWebhooks", "webhookEvents", "webhookIgnoreJids"}, decodesTo[[]string], "a list of strings"},
+		{[]string{"basicAuth"}, decodesTo[[]BasicAuthPair], "a list of objects with a username and a password"},
+	} {
+		for _, name := range group.names {
+			if !group.valid(flags[name]) {
+				return fmt.Errorf("%w: flags.%s must be %s", ErrInvalidConfig, name, group.want)
+			}
+		}
+	}
+	return nil
+}
+
+// decodesTo reports whether a config field is absent, null, or a T.
+func decodesTo[T any](value json.RawMessage) bool {
+	var dest T
+	return value == nil || json.Unmarshal(value, &dest) == nil
 }
 
 func NormalizeUpdateConfig(existingConfig string, nextConfig *string, instanceKey string) string {

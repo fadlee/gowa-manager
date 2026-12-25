@@ -2,7 +2,9 @@ package instances
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -317,5 +319,49 @@ func TestConfigProcessArgsReadsWebhookFiltersFromStoredJSON(t *testing.T) {
 	}
 	if roundTrip := ProcessArgs(ParseConfig(configToJSON(config)), 3000); !reflect.DeepEqual(roundTrip, want) {
 		t.Fatalf("ProcessArgs after round trip = %#v, want %#v", roundTrip, want)
+	}
+}
+
+func TestConfigProcessArgsKeepsPORTInValues(t *testing.T) {
+	config := ParseConfig(`{"args":["rest","--port=PORT","--webhook=http://localhost:PORT/REPORT"],"flags":{"basicAuth":[{"username":"admin","password":"SUPPORT PORT"}],"webhooks":["https://example.com/PORT"]}}`)
+	want := []string{"rest", "--port=8001", "--webhook=http://localhost:8001/REPORT", "--basic-auth=admin:SUPPORT PORT", "--webhook=https://example.com/PORT"}
+	if got := ProcessArgs(config, 8001); !reflect.DeepEqual(got, want) {
+		t.Fatalf("ProcessArgs = %#v, want %#v", got, want)
+	}
+}
+
+func TestValidateConfig(t *testing.T) {
+	for _, valid := range []string{
+		``,
+		`{}`,
+		`{"args":"rest --port=PORT","env":"A=B","envVars":{"C":"D"},"custom":[1]}`,
+		`{"args":null,"env":null,"flags":null}`,
+		`{"args":["rest"],"flags":{"accountValidation":true,"basicAuth":[{"username":"a","password":"b"}],"os":"x","webhooks":[],"debug":null,"unknownFlag":{"nested":true}}}`,
+	} {
+		if err := ValidateConfig(valid); err != nil {
+			t.Errorf("ValidateConfig(%s) = %v, want nil", valid, err)
+		}
+	}
+	for config, field := range map[string]string{
+		`{bad json`:                         "JSON object",
+		`["list"]`:                          "JSON object",
+		`null`:                              "JSON object",
+		`{"args":["rest",1]}`:               "args",
+		`{"env":{"LIMIT":5}}`:               "env",
+		`{"envVars":["A=B"]}`:               "envVars",
+		`{"flags":[]}`:                      "flags",
+		`{"flags":{"debug":"yes"}}`:         "flags.debug",
+		`{"flags":{"webhookSecret":12345}}`: "flags.webhookSecret",
+		`{"flags":{"webhooks":"https://s3cret.x"}}`: "flags.webhooks",
+		`{"flags":{"basicAuth":"admin:s3cret"}}`:    "flags.basicAuth",
+	} {
+		err := ValidateConfig(config)
+		if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), field) {
+			t.Errorf("ValidateConfig(%s) = %v, want ErrInvalidConfig naming %q", config, err, field)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "12345") {
+			t.Errorf("ValidateConfig(%s) leaks a value: %v", config, err)
+		}
 	}
 }

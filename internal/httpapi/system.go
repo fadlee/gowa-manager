@@ -16,7 +16,8 @@ type SystemService interface {
 }
 
 type PortAllocator interface {
-	Next(context.Context) (int, error)
+	// Peek returns the next free port without reserving it.
+	Peek(context.Context) (int, error)
 }
 
 type PortChecker interface {
@@ -140,7 +141,7 @@ func (h *systemHandler) nextPort(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	port, err := h.allocator.Next(r.Context())
+	port, err := h.allocator.Peek(r.Context())
 	if err != nil {
 		writeHTTPError(w, http.StatusInternalServerError, err)
 		return

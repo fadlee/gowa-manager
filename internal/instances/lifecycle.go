@@ -470,6 +470,7 @@ func (s *LifecycleService) ensurePort(ctx context.Context, instance Instance) (i
 	if err != nil {
 		return 0, err
 	}
+	defer s.ports.Release(port)
 	if err := s.repo.UpdatePort(ctx, instance.ID, &port); err != nil {
 		return 0, err
 	}

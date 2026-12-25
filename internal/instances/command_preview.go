@@ -24,11 +24,11 @@ func CommandPreview(instance Instance, draftConfig *string) []CommandPreviewLine
 	if instance.Port != nil {
 		portText = strconv.Itoa(*instance.Port)
 	}
-	saved := replacePort(configArgs(ParseConfig(instance.Config)), portText)
+	saved := configArgs(ParseConfig(instance.Config), portText)
 	draft := saved
 	if draftConfig != nil {
 		next := NormalizeUpdateConfig(instance.Config, draftConfig, instance.Key)
-		draft = replacePort(configArgs(ParseConfig(next)), portText)
+		draft = configArgs(ParseConfig(next), portText)
 	}
 
 	unmatched := map[string]int{}

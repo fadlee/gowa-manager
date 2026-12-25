@@ -869,7 +869,7 @@ func (s *auHTTPSystemService) GetSystemConfig() (system.SystemConfig, error) {
 // auHTTPPortAllocator is a minimal PortAllocator for the HTTP test.
 type auHTTPPortAllocator struct{}
 
-func (a *auHTTPPortAllocator) Next(context.Context) (int, error) { return 8000, nil }
+func (a *auHTTPPortAllocator) Peek(context.Context) (int, error) { return 8000, nil }
 
 func TestAutoUpdate_HTTPJSONContract(t *testing.T) {
 	vl := &auHTTPVersionLister{versions: []versions.VersionInfo{

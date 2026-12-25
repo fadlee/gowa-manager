@@ -450,6 +450,12 @@ func (h *instanceHandler) commandPreview(w http.ResponseWriter, r *http.Request,
 		writeValidation(w, "Invalid JSON")
 		return
 	}
+	if body.Config != nil {
+		if err := instances.ValidateConfig(*body.Config); err != nil {
+			writeValidation(w, err.Error())
+			return
+		}
+	}
 	item, err := h.service.Get(r.Context(), id)
 	if err != nil {
 		h.writeError(w, err, "Failed to get instance", false)
@@ -509,7 +515,7 @@ func (h *instanceHandler) writeError(w http.ResponseWriter, err error, fallback 
 	switch {
 	case errors.Is(err, instances.ErrNotFound):
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "Instance not found", "success": false})
-	case errors.Is(err, instances.ErrConflict):
+	case errors.Is(err, instances.ErrConflict), errors.Is(err, instances.ErrInvalidConfig):
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "success": false})
 	case errors.Is(err, instances.ErrRuntimeNotReady):
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": err.Error(), "success": false})

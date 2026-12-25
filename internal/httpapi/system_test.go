@@ -161,7 +161,7 @@ type fakePortAllocator struct {
 	err  error
 }
 
-func (a *fakePortAllocator) Next(context.Context) (int, error) { return a.next, a.err }
+func (a *fakePortAllocator) Peek(context.Context) (int, error) { return a.next, a.err }
 
 type fakePortChecker struct {
 	port      int

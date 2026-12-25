@@ -148,3 +148,28 @@ func TestIsHTTPPortAvailableRejectsInvalidPorts(t *testing.T) {
 		})
 	}
 }
+
+func TestPortAllocatorPeekDoesNotReserve(t *testing.T) {
+	allocator := NewPortAllocator(fakeInstanceLister{})
+	allocator.isAvailable = func(int) bool { return true }
+	for range maxInstancePort - minInstancePort + 2 {
+		if port, err := allocator.Peek(context.Background()); err != nil || port != 8000 {
+			t.Fatalf("Peek() = %d, %v; want 8000", port, err)
+		}
+	}
+}
+
+func TestPortAllocatorReleaseMakesPortAvailableAgain(t *testing.T) {
+	allocator := NewPortAllocator(fakeInstanceLister{})
+	allocator.isAvailable = func(int) bool { return true }
+	for range maxInstancePort - minInstancePort + 2 {
+		port, err := allocator.Next(context.Background())
+		if err != nil || port != 8000 {
+			t.Fatalf("Next() = %d, %v; want 8000", port, err)
+		}
+		if peeked, _ := allocator.Peek(context.Background()); peeked != 8001 {
+			t.Fatalf("Peek() = %d while 8000 is reserved, want 8001", peeked)
+		}
+		allocator.Release(port)
+	}
+}
