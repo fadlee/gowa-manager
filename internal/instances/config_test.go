@@ -332,7 +332,6 @@ func TestConfigProcessArgsKeepsPORTInValues(t *testing.T) {
 
 func TestValidateConfig(t *testing.T) {
 	for _, valid := range []string{
-		``,
 		`{}`,
 		`{"args":"rest --port=PORT","env":"A=B","envVars":{"C":"D"},"custom":[1]}`,
 		`{"args":null,"env":null,"flags":null}`,
@@ -352,8 +351,15 @@ func TestValidateConfig(t *testing.T) {
 		`{"flags":[]}`:                      "flags",
 		`{"flags":{"debug":"yes"}}`:         "flags.debug",
 		`{"flags":{"webhookSecret":12345}}`: "flags.webhookSecret",
-		`{"flags":{"webhooks":"https://s3cret.x"}}`: "flags.webhooks",
-		`{"flags":{"basicAuth":"admin:s3cret"}}`:    "flags.basicAuth",
+		`{"flags":{"webhooks":"https://s3cret.x"}}`:      "flags.webhooks",
+		`{"args":["rest",null]}`:                         "args",
+		`{"env":{"LIMIT":null}}`:                         "env",
+		`{"flags":{"webhooks":[null]}}`:                  "flags.webhooks",
+		`{"flags":{"basicAuth":[null]}}`:                 "flags.basicAuth",
+		`{"flags":{"basicAuth":[{"username":"admin"}]}}`: "flags.basicAuth",
+		``:                                       "JSON object",
+		`  `:                                     "JSON object",
+		`{"flags":{"basicAuth":"admin:s3cret"}}`: "flags.basicAuth",
 	} {
 		err := ValidateConfig(config)
 		if !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), field) {

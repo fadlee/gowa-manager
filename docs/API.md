@@ -44,7 +44,7 @@ curl -H "Authorization: Bearer gowa_xxx" http://localhost:3000/api/instances
 | POST | `/api/instances/{id}/command-preview` | Arguments GOWA starts with. Body `{"config":"<json>"}` (optional) compares an unsaved config: `{"lines":[{"arg","change"}]}`, `change` is `added`, `removed` or absent. Passwords and secrets are masked; nothing is saved. |
 | POST | `/api/instances/{id}/test-connection` | Check that the instance answers. |
 
-`config` is a JSON string with the instance's GOWA flags and environment, for example `basicAuth`, webhooks, and OS name. A config that is not a JSON object, or has a known field of the wrong type, is rejected with `400` and the name of the field. In `args`, the word `PORT` stands for the instance's port.
+`config` is a JSON string with the instance's GOWA flags and environment, for example `basicAuth`, webhooks, and OS name. A config that is not a JSON object, or has a known field of the wrong type, is rejected with `400` and the name of the field. When creating an instance, leave `config` out or empty to use the defaults. In `args`, the word `PORT` stands for the instance's port.
 
 ```bash
 curl -X POST http://localhost:3000/api/instances \

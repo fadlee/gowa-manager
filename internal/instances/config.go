@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -175,18 +176,15 @@ func ParseEnvironmentVars(config InstanceConfig, port int, base map[string]strin
 // fields, so without this check they would be lost without a word. Unknown
 // fields are fine. Values are not part of the error: they may be secrets.
 func ValidateConfig(configString string) error {
-	if strings.TrimSpace(configString) == "" {
-		return nil
-	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(configString), &raw); err != nil || raw == nil {
 		return fmt.Errorf("%w: it must be a JSON object", ErrInvalidConfig)
 	}
-	if !decodesTo[string](raw["args"]) && !decodesTo[[]string](raw["args"]) {
+	if !decodesTo[string](raw["args"]) && !isStringList(raw["args"]) {
 		return fmt.Errorf("%w: args must be a string or a list of strings", ErrInvalidConfig)
 	}
 	for _, name := range []string{"env", "envVars"} {
-		if !decodesTo[string](raw[name]) && !decodesTo[map[string]string](raw[name]) {
+		if !decodesTo[string](raw[name]) && !isStringMap(raw[name]) {
 			return fmt.Errorf("%w: %s must be an object with string values", ErrInvalidConfig, name)
 		}
 	}
@@ -202,8 +200,8 @@ func ValidateConfig(configString string) error {
 	}{
 		{[]string{"accountValidation", "autoMarkRead", "debug", "webhookIncludeOutgoing"}, decodesTo[bool], "true or false"},
 		{[]string{"os", "autoReply", "basePath", "webhookSecret"}, decodesTo[string], "a string"},
-		{[]string{"webhooks", "disabledWebhooks", "webhookEvents", "webhookIgnoreJids"}, decodesTo[[]string], "a list of strings"},
-		{[]string{"basicAuth"}, decodesTo[[]BasicAuthPair], "a list of objects with a username and a password"},
+		{[]string{"webhooks", "disabledWebhooks", "webhookEvents", "webhookIgnoreJids"}, isStringList, "a list of strings"},
+		{[]string{"basicAuth"}, isBasicAuthList, "a list of objects with a username and a password"},
 	} {
 		for _, name := range group.names {
 			if !group.valid(flags[name]) {
@@ -218,6 +216,46 @@ func ValidateConfig(configString string) error {
 func decodesTo[T any](value json.RawMessage) bool {
 	var dest T
 	return value == nil || json.Unmarshal(value, &dest) == nil
+}
+
+// The checks below decode into pointers, because decoding null into a plain
+// string succeeds and would hide a missing value.
+
+func isStringList(value json.RawMessage) bool {
+	var items []*string
+	return value == nil || json.Unmarshal(value, &items) == nil && !slices.Contains(items, nil)
+}
+
+func isStringMap(value json.RawMessage) bool {
+	var items map[string]*string
+	if value == nil {
+		return true
+	}
+	if json.Unmarshal(value, &items) != nil {
+		return false
+	}
+	for _, item := range items {
+		if item == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func isBasicAuthList(value json.RawMessage) bool {
+	var pairs []struct{ Username, Password *string }
+	if value == nil {
+		return true
+	}
+	if json.Unmarshal(value, &pairs) != nil {
+		return false
+	}
+	for _, pair := range pairs {
+		if pair.Username == nil || pair.Password == nil {
+			return false
+		}
+	}
+	return true
 }
 
 func NormalizeUpdateConfig(existingConfig string, nextConfig *string, instanceKey string) string {

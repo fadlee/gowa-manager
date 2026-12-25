@@ -66,11 +66,24 @@ func TestServiceRejectsInvalidConfig(t *testing.T) {
 	if len(repo.items) != 1 || ports.calls != 1 {
 		t.Fatalf("rejected Create() left %d instances and took %d ports", len(repo.items), ports.calls)
 	}
-	if _, err := service.Update(ctx, created.ID, UpdateRequest{Config: bad}); !errors.Is(err, ErrInvalidConfig) {
-		t.Fatalf("Update() error = %v, want ErrInvalidConfig", err)
+	for _, config := range []*string{bad, stringPtr(""), stringPtr(" ")} {
+		if _, err := service.Update(ctx, created.ID, UpdateRequest{Config: config}); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("Update(%q) error = %v, want ErrInvalidConfig", *config, err)
+		}
 	}
 	if got, _ := service.Get(ctx, created.ID); got.Config != created.Config {
 		t.Fatalf("rejected Update() changed the config to %s", got.Config)
+	}
+}
+
+func TestServiceCreateUsesDefaultsForBlankConfig(t *testing.T) {
+	service := NewService(newFakeRepository(), &fakeFilesystem{}, &fakePortAllocator{next: 7000}, nil)
+	created, err := service.Create(context.Background(), CreateRequest{Name: "blank", Config: stringPtr("")})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if got := ParseConfig(created.Config).Flags.OS; got != "GowaManager" {
+		t.Fatalf("Create() config = %s, want the defaults", created.Config)
 	}
 }
 

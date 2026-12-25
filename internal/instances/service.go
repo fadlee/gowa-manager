@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -133,7 +134,9 @@ func (s *Service) Get(ctx context.Context, id int64) (Instance, error) {
 }
 
 func (s *Service) Create(ctx context.Context, request CreateRequest) (Instance, error) {
-	if request.Config != nil {
+	// A blank config means the defaults here. In an update it would wipe the
+	// saved config, so there it is invalid.
+	if request.Config != nil && strings.TrimSpace(*request.Config) != "" {
 		if err := ValidateConfig(*request.Config); err != nil {
 			return Instance{}, err
 		}
