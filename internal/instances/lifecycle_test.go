@@ -588,6 +588,7 @@ func (p *fakeLifecyclePorts) Next(context.Context) (int, error) {
 	}
 	return p.next, nil
 }
+func (p *fakeLifecyclePorts) Release(int) {}
 
 type fakeLifecycleVersions struct {
 	path string

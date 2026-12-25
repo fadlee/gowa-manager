@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -356,73 +357,89 @@ func sanitizeScriptJSON(data []byte) []byte {
 	return out.Bytes()
 }
 
-// StripAbsoluteURLs rewrites JSON response bodies by converting absolute
-// http(s) URLs into relative paths (pathname + search + hash). It walks
-// objects, arrays, and nested structures recursively. Non-JSON input is
-// returned unchanged. This mirrors the Bun stripAbsoluteUrls behaviour.
-func StripAbsoluteURLs(data []byte) []byte {
-	var node any
-	if err := json.Unmarshal(data, &node); err != nil {
+// StripAbsoluteURLs makes the links in a JSON response that point at the
+// instance itself (such as a QR code image) relative, because the browser
+// cannot reach the instance's loopback address. port is the instance's port.
+//
+// Everything else is copied byte for byte: URLs of other sites are data, for
+// example links in chat messages or webhook addresses, and decoding numbers
+// would round large ones. Input that is not valid JSON is returned unchanged.
+func StripAbsoluteURLs(data []byte, port int) []byte {
+	if !bytes.Contains(data, []byte(`"http:`)) || !json.Valid(data) {
 		return data
 	}
-	rewritten := stripURLs(node)
-	out, err := json.Marshal(rewritten)
-	if err != nil {
+	var out bytes.Buffer
+	copied := 0
+	for pos := 0; ; {
+		quote := bytes.IndexByte(data[pos:], '"')
+		if quote < 0 {
+			break
+		}
+		start := pos + quote
+		end := start + 1
+		for data[end] != '"' {
+			if data[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		end++
+		pos = end
+		if !bytes.HasPrefix(data[start:end], []byte(`"http:`)) || isObjectKey(data[end:]) {
+			continue
+		}
+		var value string
+		if err := json.Unmarshal(data[start:end], &value); err != nil {
+			continue
+		}
+		relative, ok := instanceRelativeURL(value, port)
+		if !ok {
+			continue
+		}
+		encoded, err := json.Marshal(relative)
+		if err != nil {
+			continue
+		}
+		out.Write(data[copied:start])
+		out.Write(encoded)
+		copied = end
+	}
+	if copied == 0 {
 		return data
 	}
-	return out
+	out.Write(data[copied:])
+	return out.Bytes()
 }
 
-// stripURLs recursively walks parsed JSON values and rewrites absolute
-// http(s) URL strings into relative paths.
-func stripURLs(node any) any {
-	switch v := node.(type) {
-	case map[string]any:
-		result := make(map[string]any, len(v))
-		for key, value := range v {
-			result[key] = stripURLs(value)
-		}
-		return result
-	case []any:
-		result := make([]any, len(v))
-		for i, value := range v {
-			result[i] = stripURLs(value)
-		}
-		return result
-	case string:
-		return rewriteURLString(v)
-	default:
-		return node
-	}
+// isObjectKey reports whether the JSON string that rest follows is an object
+// key.
+func isObjectKey(rest []byte) bool {
+	rest = bytes.TrimLeft(rest, " \t\r\n")
+	return len(rest) > 0 && rest[0] == ':'
 }
 
-// rewriteURLString converts an absolute http(s) URL to a relative path,
-// preserving non-URL strings unchanged.
-func rewriteURLString(s string) string {
-	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
-		return s
+// instanceRelativeURL returns the path, query, and fragment of a URL that
+// points at the instance listening on port. GOWA builds its links from the
+// Host header (the address the proxy dials) or from X-Forwarded-Host, which
+// PrepareForwardHeaders sets to "localhost".
+func instanceRelativeURL(raw string, port int) (string, bool) {
+	for _, origin := range []string{
+		fmt.Sprintf("http://127.0.0.1:%d", port),
+		fmt.Sprintf("http://localhost:%d", port),
+		"http://localhost",
+	} {
+		rest, ok := strings.CutPrefix(raw, origin)
+		if !ok {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(rest, "/"):
+			return rest, true
+		case rest == "" || rest[0] == '?' || rest[0] == '#':
+			return "/" + rest, true
+		}
 	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return s
-	}
-	// JavaScript's URL constructor rejects URLs without a host (e.g.
-	// "http://"). Preserve such strings unchanged to match Bun.
-	if u.Host == "" {
-		return s
-	}
-	// url.Pathname is always at least "/" for a valid absolute URL.
-	relative := u.Path
-	if relative == "" {
-		relative = "/"
-	}
-	if u.RawQuery != "" {
-		relative += "?" + u.RawQuery
-	}
-	if u.Fragment != "" {
-		relative += "#" + u.Fragment
-	}
-	return relative
+	return "", false
 }
 
 // IsBinaryContent reports whether the given Content-Type indicates

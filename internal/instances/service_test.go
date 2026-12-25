@@ -44,23 +44,59 @@ func TestServiceCreateGeneratesNameKeyPortConfigVersionAndDirectory(t *testing.T
 	if ports.calls != 1 {
 		t.Fatalf("Next() calls = %d, want 1", ports.calls)
 	}
+	if !reflect.DeepEqual(ports.released, []int{6123}) {
+		t.Fatalf("released ports = %v, want [6123]", ports.released)
+	}
 }
 
-func TestServiceCreateFallsBackToDefaultConfigWhenUserConfigIsInvalid(t *testing.T) {
+func TestServiceRejectsInvalidConfig(t *testing.T) {
 	ctx := context.Background()
-	service := newTestService()
-	service.generateKey = func() (string, error) { return "BADCFG01", nil }
-
-	created, err := service.Create(ctx, CreateRequest{Name: "bad-config", Config: stringPtr(`{bad json`), GOWAVersion: "v1.0.0"})
+	repo := newFakeRepository()
+	ports := &fakePortAllocator{next: 7000}
+	service := NewService(repo, &fakeFilesystem{}, ports, nil)
+	created, err := service.Create(ctx, CreateRequest{Name: "good", Config: stringPtr(`{"flags":{"os":"Custom"}}`)})
 	if err != nil {
 		t.Fatalf("Create() error = %v", err)
 	}
-	config := ParseConfig(created.Config)
-	if config.Flags.AccountValidation == nil || !*config.Flags.AccountValidation || config.Flags.OS != "GowaManager" || config.Flags.BasePath != "/app/BADCFG01" {
-		t.Fatalf("Create() default config = %s", created.Config)
+
+	bad := stringPtr(`{"flags":{"webhooks":"https://example.com/hook"}}`)
+	if _, err := service.Create(ctx, CreateRequest{Name: "bad", Config: bad}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("Create() error = %v, want ErrInvalidConfig", err)
 	}
-	if created.GOWAVersion != "v1.0.0" {
-		t.Fatalf("Create() GOWAVersion = %q", created.GOWAVersion)
+	if len(repo.items) != 1 || ports.calls != 1 {
+		t.Fatalf("rejected Create() left %d instances and took %d ports", len(repo.items), ports.calls)
+	}
+	for _, config := range []*string{bad, stringPtr(""), stringPtr(" ")} {
+		if _, err := service.Update(ctx, created.ID, UpdateRequest{Config: config}); !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("Update(%q) error = %v, want ErrInvalidConfig", *config, err)
+		}
+	}
+	if got, _ := service.Get(ctx, created.ID); got.Config != created.Config {
+		t.Fatalf("rejected Update() changed the config to %s", got.Config)
+	}
+}
+
+func TestServiceCreateUsesDefaultsForBlankConfig(t *testing.T) {
+	service := NewService(newFakeRepository(), &fakeFilesystem{}, &fakePortAllocator{next: 7000}, nil)
+	created, err := service.Create(context.Background(), CreateRequest{Name: "blank", Config: stringPtr("")})
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if got := ParseConfig(created.Config).Flags.OS; got != "GowaManager" {
+		t.Fatalf("Create() config = %s, want the defaults", created.Config)
+	}
+}
+
+func TestServiceCreateReleasesPortWhenSavingFails(t *testing.T) {
+	repo := newFakeRepository()
+	repo.createErr = errors.New("db down")
+	ports := &fakePortAllocator{next: 7000}
+	service := NewService(repo, &fakeFilesystem{}, ports, nil)
+	if _, err := service.Create(context.Background(), CreateRequest{Name: "x"}); err == nil {
+		t.Fatal("Create() succeeded, want an error")
+	}
+	if !reflect.DeepEqual(ports.released, []int{7000}) {
+		t.Fatalf("released ports = %v, want [7000]", ports.released)
 	}
 }
 
@@ -861,15 +897,17 @@ func (f *fakeFilesystem) Reset(context.Context, int64) error {
 }
 
 type fakePortAllocator struct {
-	next  int
-	err   error
-	calls int
+	next     int
+	err      error
+	calls    int
+	released []int
 }
 
 func (p *fakePortAllocator) Next(context.Context) (int, error) {
 	p.calls++
 	return p.next, p.err
 }
+func (p *fakePortAllocator) Release(port int) { p.released = append(p.released, port) }
 
 type fakeLifecycle struct {
 	mu      sync.Mutex

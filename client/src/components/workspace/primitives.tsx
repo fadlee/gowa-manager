@@ -9,6 +9,7 @@ const dotClass: Record<HealthState, string> = {
   stopped: 'bg-gray-400 dark:bg-gray-500',
   error: 'bg-red-500',
   starting: 'bg-amber-400 animate-pulse',
+  stopping: 'bg-amber-400 animate-pulse',
   unknown: 'bg-amber-400',
 }
 
@@ -17,6 +18,7 @@ const pillClass: Record<HealthState, string> = {
   stopped: 'bg-gray-200 text-gray-700 dark:bg-gray-700 dark:text-gray-300',
   error: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300',
   starting: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+  stopping: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
   unknown: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
 }
 
@@ -25,6 +27,7 @@ const stateLabel: Record<HealthState, string> = {
   stopped: 'Stopped',
   error: 'Error',
   starting: 'Starting',
+  stopping: 'Stopping',
   unknown: 'Unknown',
 }
 

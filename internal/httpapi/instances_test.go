@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,13 +88,13 @@ func TestInstanceRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("create passes raw malformed config and returns 201", func(t *testing.T) {
+	t.Run("create and update report an invalid config as 400", func(t *testing.T) {
 		service := newFakeInstanceService(instance)
-		body := `{"name":"created","config":"{bad json","gowa_version":"latest"}`
-		rec := serveInstanceRequest(service, nil, nil, http.MethodPost, "/api/instances/", strings.NewReader(body))
-		assertStatus(t, rec, http.StatusCreated)
-		if service.created.Config == nil || *service.created.Config != "{bad json" {
-			t.Fatalf("Create config = %#v, want raw malformed config", service.created.Config)
+		service.err = fmt.Errorf("%w: flags.webhooks must be a list of strings", instances.ErrInvalidConfig)
+		for method, path := range map[string]string{http.MethodPost: "/api/instances", http.MethodPut: "/api/instances/1"} {
+			rec := serveInstanceRequest(service, nil, nil, method, path, strings.NewReader(`{"config":"{}"}`))
+			assertStatus(t, rec, http.StatusBadRequest)
+			assertBodyFields(t, rec, map[string]any{"success": false, "error": "invalid config: flags.webhooks must be a list of strings"})
 		}
 	})
 
@@ -697,6 +698,11 @@ func TestCommandPreview(t *testing.T) {
 
 	t.Run("rejects invalid JSON", func(t *testing.T) {
 		rec := serveInstanceRequest(newFakeInstanceService(instance), nil, nil, http.MethodPost, "/api/instances/1/command-preview", strings.NewReader(`{"config":`))
+		assertStatus(t, rec, http.StatusBadRequest)
+	})
+
+	t.Run("rejects a config that could not be saved", func(t *testing.T) {
+		rec := serveInstanceRequest(newFakeInstanceService(instance), nil, nil, http.MethodPost, "/api/instances/1/command-preview", strings.NewReader(`{"config":"{\"flags\":{\"debug\":\"yes\"}}"}`))
 		assertStatus(t, rec, http.StatusBadRequest)
 	})
 }

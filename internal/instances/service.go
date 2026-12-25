@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 )
 
@@ -12,7 +13,12 @@ const latestVersion = "latest"
 var ErrRuntimeNotReady = errors.New("instance runtime not ready")
 
 type PortAllocator interface {
+	// Next returns a free port and reserves it, so that no other caller gets
+	// it before it is saved.
 	Next(context.Context) (int, error)
+	// Release ends the reservation. Call it once the port is saved, or is not
+	// going to be used.
+	Release(port int)
 }
 
 type Lifecycle interface {
@@ -128,6 +134,13 @@ func (s *Service) Get(ctx context.Context, id int64) (Instance, error) {
 }
 
 func (s *Service) Create(ctx context.Context, request CreateRequest) (Instance, error) {
+	// A blank config means the defaults here. In an update it would wipe the
+	// saved config, so there it is invalid.
+	if request.Config != nil && strings.TrimSpace(*request.Config) != "" {
+		if err := ValidateConfig(*request.Config); err != nil {
+			return Instance{}, err
+		}
+	}
 	key, err := s.generateKey()
 	if err != nil {
 		return Instance{}, err
@@ -140,6 +153,7 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (Instance, 
 	if err != nil {
 		return Instance{}, err
 	}
+	defer s.ports.Release(port)
 	version := request.GOWAVersion
 	if version == "" {
 		version = latestVersion
@@ -164,6 +178,11 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (Instance, 
 }
 
 func (s *Service) Update(ctx context.Context, id int64, request UpdateRequest) (Instance, error) {
+	if request.Config != nil {
+		if err := ValidateConfig(*request.Config); err != nil {
+			return Instance{}, err
+		}
+	}
 	unlock := s.lockInstance(id)
 	defer unlock()
 
