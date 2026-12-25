@@ -43,7 +43,18 @@ export function useNewestInstalledGowaVersion(): string | undefined {
   return data.find(version => version.version !== 'latest' && version.isLatest)?.version
 }
 
-export type HealthState = 'running' | 'stopped' | 'error' | 'starting' | 'unknown'
+export type HealthState = 'running' | 'stopped' | 'error' | 'starting' | 'stopping' | 'unknown'
+
+// The statuses the API reports. "error" is only found in databases written by
+// versions before the Go backend, which saves "failed".
+const healthStates = new Map<string, HealthState>([
+  ['running', 'running'],
+  ['stopped', 'stopped'],
+  ['starting', 'starting'],
+  ['stopping', 'stopping'],
+  ['failed', 'error'],
+  ['error', 'error'],
+])
 
 export interface InstanceHealth {
   state: HealthState
@@ -62,12 +73,11 @@ export interface InstanceHealth {
 }
 
 export function getInstanceHealth(instance: Instance, status: InstanceStatus | undefined, latestVersion?: string, newestInstalled?: string): InstanceHealth {
-  const raw = (status?.status || instance.status || 'unknown').toLowerCase()
-  const state: HealthState = raw === 'running' || raw === 'stopped' || raw === 'error' || raw === 'starting' ? raw : 'unknown'
+  const state = healthStates.get((status?.status || instance.status || '').toLowerCase()) ?? 'unknown'
   const devices = status?.devices?.count
   const needsLogin = state === 'running' && devices === 0
   const followsLatest = !instance.gowa_version || instance.gowa_version === 'latest'
-  const running = state === 'running' || state === 'starting'
+  const running = state === 'running' || state === 'starting' || state === 'stopping'
   const version = (running && status?.running_version) || (followsLatest ? newestInstalled : instance.gowa_version)
   return {
     state,

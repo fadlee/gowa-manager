@@ -18,7 +18,7 @@ export function buildRows(instances: Instance[], statuses: Map<number, InstanceS
 export function matchesFilter(row: InstanceRowData, filter: InstanceFilter): boolean {
   switch (filter) {
     case 'attention': return row.health.needsAttention
-    case 'running': return row.health.state === 'running' || row.health.state === 'starting'
+    case 'running': return ['running', 'starting', 'stopping'].includes(row.health.state)
     case 'stopped': return row.health.state === 'stopped'
     case 'error': return row.health.state === 'error'
     case 'update': return row.health.outdated
@@ -61,7 +61,8 @@ export function rowSubtitle(row: InstanceRowData): string {
     return devices === undefined ? 'Running' : `${devices} device${devices === 1 ? '' : 's'} connected`
   }
   if (health.state === 'starting') return 'Starting…'
-  return 'Stopped'
+  if (health.state === 'stopping') return 'Stopping…'
+  return health.state === 'stopped' ? 'Stopped' : 'Unknown status'
 }
 
 /** Formats an instance uptime, which the API reports in seconds. */
