@@ -522,7 +522,12 @@ test.describe('Go backend E2E', () => {
     await expect(form.getByLabel('Keep media for')).toHaveValue('7');
   });
 
-  test('a page that cannot be loaded offers a reload instead of looping', async ({ page }) => {
+  for (const storage of ['available', 'blocked']) test(`a page that cannot be loaded offers a reload instead of looping (storage ${storage})`, async ({ page }) => {
+    if (storage === 'blocked') {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', { get: () => { throw new Error('blocked'); } });
+      });
+    }
     await login(page);
     let requests = 0;
     await page.route('**/assets/AccountPage-*.js', (route) => {
@@ -532,7 +537,7 @@ test.describe('Go backend E2E', () => {
     await page.goto(`${baseURL}/account`);
     await expect(page.getByText('This page could not be loaded.')).toBeVisible();
     await page.waitForTimeout(500);
-    expect(requests).toBeLessThanOrEqual(2);
+    expect(requests).toBe(2); // the first load and one automatic reload
 
     await page.unroute('**/assets/AccountPage-*.js');
     await page.getByRole('button', { name: 'Reload' }).click();

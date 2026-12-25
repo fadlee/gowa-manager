@@ -191,6 +191,9 @@ func (s *Service) Update(ctx context.Context, id int64, request UpdateRequest) (
 }
 
 func (s *Service) Delete(ctx context.Context, id int64) error {
+	// Finish even when the caller goes away: stopping halfway would leave the
+	// session files in the trash folder.
+	ctx = context.WithoutCancel(ctx)
 	unlock := s.lockInstance(id)
 	defer unlock()
 
@@ -223,6 +226,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 }
 
 func (s *Service) ResetData(ctx context.Context, id int64) error {
+	// Finish even when the caller goes away: stopping halfway would leave the
+	// session files in the trash folder.
+	ctx = context.WithoutCancel(ctx)
 	unlock := s.lockInstance(id)
 	defer unlock()
 

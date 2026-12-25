@@ -180,7 +180,7 @@ function runBinary() {
   let lastSignal = 0;
   const forward = (signal) => {
     const now = Date.now();
-    if (now - lastSignal < 1000) return;
+    if (now - lastSignal < 200) return; // the copy arrives within milliseconds
     lastSignal = now;
     child.kill(signal);
   };

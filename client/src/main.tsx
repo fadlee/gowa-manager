@@ -13,9 +13,19 @@ import './index.css'
 // no longer has. Reload to pick up the new build, but not over and over when the
 // chunk stays unavailable: then LoadError is shown.
 const RELOADED_AT_KEY = 'chunk-reload-at'
+function reloadedRecently() {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT_KEY)) < 60_000) return true
+    sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()))
+    return false
+  } catch {
+    // Storage is blocked or full: do not reload a page that is itself a reload.
+    const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+    return navigation?.type === 'reload'
+  }
+}
 window.addEventListener('vite:preloadError', () => {
-  if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT_KEY)) < 60_000) return
-  sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()))
+  if (reloadedRecently()) return
   window.location.reload()
 })
 
