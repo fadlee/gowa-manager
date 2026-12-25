@@ -167,6 +167,12 @@ func recoverMiddleware(next http.Handler, logger *slog.Logger) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if recovered := recover(); recovered != nil {
+				if recovered == http.ErrAbortHandler {
+					// The proxy lost the instance in the middle of a response.
+					// net/http drops the connection, which tells the client
+					// that the body is incomplete.
+					panic(recovered)
+				}
 				if logger != nil {
 					logger.Error("http panic recovered", "method", r.Method, "route", r.URL.Path)
 				}

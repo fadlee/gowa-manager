@@ -3,7 +3,6 @@ package proxy
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -323,103 +322,39 @@ func TestIsBinaryContent_WithCharset(t *testing.T) {
 
 // ---- StripAbsoluteURLs ----
 
-func TestStripAbsoluteURLs_Object(t *testing.T) {
-	in := []byte(`{"url":"http://localhost:8080/admin","name":"x"}`)
-	out := StripAbsoluteURLs(in)
-	var m map[string]any
-	if err := json.Unmarshal(out, &m); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if m["url"] != "/admin" {
-		t.Fatalf("url = %v, want /admin", m["url"])
-	}
-	if m["name"] != "x" {
-		t.Fatalf("name = %v, want x", m["name"])
-	}
-}
-
-func TestStripAbsoluteURLs_WithQueryAndHash(t *testing.T) {
-	in := []byte(`{"url":"https://example.com/path?q=1#frag"}`)
-	out := StripAbsoluteURLs(in)
-	var m map[string]any
-	if err := json.Unmarshal(out, &m); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if m["url"] != "/path?q=1#frag" {
-		t.Fatalf("url = %v, want /path?q=1#frag", m["url"])
+func TestStripAbsoluteURLs(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"dialed address":        {`{"url":"http://127.0.0.1:8001/admin","name":"x"}`, `{"url":"/admin","name":"x"}`},
+		"localhost with port":   {`{"url":"http://localhost:8001/path?q=1#frag"}`, `{"url":"/path?q=1#frag"}`},
+		"forwarded host":        {`{"qr_link":"http://localhost/app/K/statics/a%20b.png"}`, `{"qr_link":"/app/K/statics/a%20b.png"}`},
+		"no path":               {`["http://localhost:8001","http://localhost:8001?a=1"]`, `["/","/?a=1"]`},
+		"nested, with spacing":  {"{ \"a\": [ {\"b\" : \"http://127.0.0.1:8001/p\"} ] }\n", "{ \"a\": [ {\"b\" : \"/p\"} ] }\n"},
+		"escaped slashes":       {`{"url":"http:\/\/localhost:8001\/p"}`, `{"url":"/p"}`},
+		"after escaped quote":   {`{"a":"say \"hi\" \\","b":"http://localhost:8001/p"}`, `{"a":"say \"hi\" \\","b":"/p"}`},
+		"large number survives": {`{"id":12345678901234567890,"url":"http://localhost:8001/p"}`, `{"id":12345678901234567890,"url":"/p"}`},
+	} {
+		if got := string(StripAbsoluteURLs([]byte(tc.in), 8001)); got != tc.want {
+			t.Errorf("%s: got %s, want %s", name, got, tc.want)
+		}
 	}
 }
 
-func TestStripAbsoluteURLs_Array(t *testing.T) {
-	in := []byte(`["http://a.com/x","https://b.com/y"]`)
-	out := StripAbsoluteURLs(in)
-	var arr []any
-	if err := json.Unmarshal(out, &arr); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if arr[0] != "/x" || arr[1] != "/y" {
-		t.Fatalf("arr = %v, want [/x /y]", arr)
-	}
-}
-
-func TestStripAbsoluteURLs_Nested(t *testing.T) {
-	in := []byte(`{"a":{"b":{"url":"http://h.com/p?x=1"}}}`)
-	out := StripAbsoluteURLs(in)
-	var m map[string]any
-	if err := json.Unmarshal(out, &m); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	a := m["a"].(map[string]any)
-	b := a["b"].(map[string]any)
-	if b["url"] != "/p?x=1" {
-		t.Fatalf("nested url = %v, want /p?x=1", b["url"])
-	}
-}
-
-func TestStripAbsoluteURLs_LeavesNonURLStrings(t *testing.T) {
-	in := []byte(`{"a":"not a url","b":"/relative","c":"ftp://x.com/y"}`)
-	out := StripAbsoluteURLs(in)
-	var m map[string]any
-	if err := json.Unmarshal(out, &m); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if m["a"] != "not a url" {
-		t.Fatalf("a = %v, want 'not a url'", m["a"])
-	}
-	if m["b"] != "/relative" {
-		t.Fatalf("b = %v, want /relative", m["b"])
-	}
-	if m["c"] != "ftp://x.com/y" {
-		t.Fatalf("c = %v, want ftp://x.com/y (only http/https stripped)", m["c"])
-	}
-}
-
-func TestStripAbsoluteURLs_InvalidJSONReturnedUnchanged(t *testing.T) {
-	in := []byte(`{not valid json`)
-	out := StripAbsoluteURLs(in)
-	if string(out) != string(in) {
-		t.Fatalf("invalid json should be returned unchanged, got %q", string(out))
-	}
-}
-
-func TestStripAbsoluteURLs_Primitives(t *testing.T) {
-	in := []byte(`42`)
-	out := StripAbsoluteURLs(in)
-	if string(out) != "42" {
-		t.Fatalf("primitive should be returned unchanged, got %q", string(out))
-	}
-}
-
-func TestStripAbsoluteURLs_MalformedURLPreserved(t *testing.T) {
-	// A string starting with http:// but not a valid URL is preserved.
-	in := []byte(`{"url":"http://"}`)
-	out := StripAbsoluteURLs(in)
-	var m map[string]any
-	if err := json.Unmarshal(out, &m); err != nil {
-		t.Fatalf("unmarshal output: %v", err)
-	}
-	if m["url"] != "http://" {
-		t.Fatalf("malformed url = %v, want http://", m["url"])
+func TestStripAbsoluteURLs_LeavesOtherContentUnchanged(t *testing.T) {
+	for _, in := range []string{
+		`{"content":"https://example.com/promo?id=1 have a look","webhook":"http://api.example.com/hook"}`,
+		`{"other port":"http://localhost:80012/x","other instance":"http://127.0.0.1:8002/x"}`,
+		`{"lookalike":"http://localhost.example.com/x","userinfo":"http://localhost@example.com/x"}`,
+		`{"in text":"open http://localhost:8001/x","relative":"/relative","ftp":"ftp://localhost/y"}`,
+		`{"http://localhost:8001/key":1}`,
+		`{"id":9007199254740993,"html":"<b>&</b>","z":1,"a":2}`,
+		`{"url":"http://"}`,
+		`{not valid "http://localhost:8001/x"`,
+		`42`,
+		``,
+	} {
+		if got := string(StripAbsoluteURLs([]byte(in), 8001)); got != in {
+			t.Errorf("got %s, want it unchanged: %s", got, in)
+		}
 	}
 }
 

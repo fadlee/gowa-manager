@@ -1176,3 +1176,26 @@ func TestProxyRoutes_SmokeTest(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 }
+
+// A response the instance breaks off must reach the client as an incomplete
+// one, not as a complete body with an error message appended.
+func TestProxyRoute_BrokenUpstreamBodyFailsTheRead(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = io.WriteString(w, "partial")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(upstream.Close)
+	srv := newProxyRouteServer(t, proxyRouteDeps(t, upstream, runningInstance("BROKEN01", upstreamPort(t, upstream))))
+
+	resp, err := http.Get(srv.URL + "/app/BROKEN01/statics/media/a.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err == nil || string(body) != "partial" {
+		t.Fatalf("read = %q, %v; want the partial body and an error", body, err)
+	}
+}

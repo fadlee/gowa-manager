@@ -17,7 +17,8 @@
 //     flushed to the client immediately rather than buffered.
 //   - Explicit client Authorization headers always win over magic-cookie
 //     instance Basic Auth injection (handled in PrepareForwardHeaders).
-//   - JSON response bodies are fully buffered only to strip absolute URLs;
+//   - JSON response bodies are fully buffered only to make the instance's
+//     own absolute URLs relative;
 //     binary and other content types stream through unchanged.
 package proxy
 
@@ -181,9 +182,9 @@ type modifyResponseContext struct {
 // they are scoped under the proxy prefix:
 //   - redirect Location headers are rewritten to /app/{key}/...;
 //   - Set-Cookie paths are scoped under /app/{key} and Domain dropped;
-//   - JSON response bodies have absolute http(s) URLs converted to
-//     relative paths (binary content is left untouched and streams
-//     through without buffering);
+//   - JSON response bodies have absolute URLs of the instance itself
+//     converted to relative paths (binary content is left untouched and
+//     streams through without buffering);
 //   - HTML responses carrying a valid magic admin cookie for the
 //     instance get a bootstrap script that initializes GOWA UI's
 //     localStorage connection state so new GOWA UI releases open
@@ -213,7 +214,11 @@ func modifyProxyResponse(resp *http.Response, ctx modifyResponseContext) error {
 		if err != nil {
 			return err
 		}
-		stripped := StripAbsoluteURLs(body)
+		port := 0
+		if ctx.instance.Port != nil {
+			port = *ctx.instance.Port
+		}
+		stripped := StripAbsoluteURLs(body, port)
 		resp.Body = io.NopCloser(bytes.NewReader(stripped))
 		resp.ContentLength = int64(len(stripped))
 		resp.Header.Set("Content-Length", strconv.Itoa(len(stripped)))
