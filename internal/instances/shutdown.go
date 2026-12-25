@@ -19,7 +19,11 @@ type shutdownGate struct {
 	mu      sync.Mutex
 	closed  chan struct{} // closed when shutdown begins
 	ops     sync.WaitGroup
-	drained bool // every operation finished; children are being stopped
+	drained bool // no process can be launched any more; children are being stopped
+
+	// launches is held for reading while a process is launched and
+	// registered, so that drain cannot miss one.
+	launches sync.RWMutex
 }
 
 func newShutdownGate() *shutdownGate { return &shutdownGate{closed: make(chan struct{})} }
@@ -53,7 +57,19 @@ func (g *shutdownGate) closing() bool {
 	}
 }
 
-// drain waits for running operations, at most until ctx is done.
+// beginLaunch must succeed before a process is launched. Call done once the
+// process is registered with the supervisor; calling it again is harmless.
+func (g *shutdownGate) beginLaunch() (done func(), ok bool) {
+	g.launches.RLock()
+	if g.isDrained() {
+		g.launches.RUnlock()
+		return nil, false
+	}
+	return sync.OnceFunc(g.launches.RUnlock), true
+}
+
+// drain waits for running operations, at most until ctx is done, and then
+// refuses to launch further processes.
 func (g *shutdownGate) drain(ctx context.Context) {
 	done := make(chan struct{})
 	go func() {
@@ -64,6 +80,8 @@ func (g *shutdownGate) drain(ctx context.Context) {
 	case <-done:
 	case <-ctx.Done():
 	}
+	g.launches.Lock()
+	defer g.launches.Unlock()
 	g.mu.Lock()
 	g.drained = true
 	g.mu.Unlock()
@@ -88,25 +106,27 @@ func (s *LifecycleService) BeginShutdown() {
 // the processes instead of waiting for them to exit.
 func (s *LifecycleService) Shutdown(ctx context.Context) error {
 	s.BeginShutdown()
-	pending := s.crashes.close()
+	s.crashes.close()
 	s.gate.drain(ctx)
 
 	// Bookkeeping must finish even when ctx asks for a forced stop.
 	dbCtx := context.WithoutCancel(ctx)
 	var errs []error
-	for _, id := range pending {
-		// Crashed and about to be restarted: let the next start do that.
-		if _, err := s.repo.UpdateStatus(dbCtx, id, string(supervisor.StateRunning), nil); err != nil && !errors.Is(err, ErrNotFound) {
-			errs = append(errs, err)
-		}
-	}
 	items, err := s.repo.List(dbCtx)
 	if err != nil {
-		return errors.Join(append(errs, err)...)
+		return err
 	}
 	var wg sync.WaitGroup
 	var errMu sync.Mutex
 	for _, item := range items {
+		if s.crashes.pending(item.ID) {
+			// Crashed and about to be restarted: let the next start do that.
+			if _, err := s.repo.UpdateStatus(dbCtx, item.ID, string(supervisor.StateRunning), nil); err != nil && !errors.Is(err, ErrNotFound) {
+				errMu.Lock()
+				errs = append(errs, err)
+				errMu.Unlock()
+			}
+		}
 		snapshot, ok := s.supervisor.Status(item.ID)
 		if !ok || snapshot.State == supervisor.StateStopped || snapshot.State == supervisor.StateFailed {
 			continue

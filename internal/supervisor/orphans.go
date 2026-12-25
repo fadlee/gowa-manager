@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -10,6 +11,9 @@ import (
 
 	"github.com/shirou/gopsutil/v4/process"
 )
+
+// ErrOrphanRunning means that a leftover process could not be stopped.
+var ErrOrphanRunning = errors.New("leftover instance process is still running")
 
 // StopOrphans stops every process whose executable lives under binDir and
 // returns how many it stopped. The caller must own the data directory binDir
@@ -40,18 +44,27 @@ func StopOrphans(ctx context.Context, binDir string) (int, error) {
 	for _, p := range orphans {
 		_ = p.TerminateWithContext(ctx)
 	}
-	deadline := time.Now().Add(stopGracePeriod)
-	for anyRunning(ctx, orphans) && time.Now().Before(deadline) && ctx.Err() == nil {
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitForExit(ctx, orphans)
+	var killErr error
 	for _, p := range orphans {
 		if isRunning(ctx, p) {
-			if err := p.KillWithContext(ctx); err != nil && isRunning(ctx, p) {
-				return len(orphans), fmt.Errorf("kill leftover process %d: %w", p.Pid, err)
-			}
+			killErr = errors.Join(killErr, p.KillWithContext(ctx))
+		}
+	}
+	waitForExit(ctx, orphans)
+	for _, p := range orphans {
+		if isRunning(ctx, p) {
+			return len(orphans), errors.Join(fmt.Errorf("%w: pid %d", ErrOrphanRunning, p.Pid), killErr)
 		}
 	}
 	return len(orphans), nil
+}
+
+func waitForExit(ctx context.Context, procs []*process.Process) {
+	deadline := time.Now().Add(stopGracePeriod)
+	for anyRunning(ctx, procs) && time.Now().Before(deadline) && ctx.Err() == nil {
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 func anyRunning(ctx context.Context, procs []*process.Process) bool {

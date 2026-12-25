@@ -170,12 +170,27 @@ async function main() {
 
 function runBinary() {
   const args = process.argv.slice(2);
-  const child = spawn(BINARY_PATH, args, { stdio: 'inherit' });
+  // On POSIX the manager gets its own process group, so a Ctrl+C or a signal to
+  // the group reaches only this wrapper, which passes it on once.
+  const ownGroup = process.platform !== 'win32';
+  const child = spawn(BINARY_PATH, args, { stdio: 'inherit', detached: ownGroup });
   
-  // Let the manager finish stopping its instances. Ctrl+C already reaches it
-  // through the terminal; sending it again would force an immediate stop.
-  process.on('SIGINT', () => {});
-  process.on('SIGTERM', () => child.kill('SIGTERM'));
+  // Let the manager finish stopping its instances. A second signal forces it to
+  // stop at once, so drop the copy that npx sends along with the terminal's.
+  let lastSignal = 0;
+  const forward = (signal) => {
+    const now = Date.now();
+    if (now - lastSignal < 1000) return;
+    lastSignal = now;
+    child.kill(signal);
+  };
+  if (ownGroup) {
+    process.on('SIGINT', () => forward('SIGINT'));
+    process.on('SIGHUP', () => forward('SIGTERM'));
+  } else {
+    process.on('SIGINT', () => {}); // the console sends it to the manager too
+  }
+  process.on('SIGTERM', () => forward('SIGTERM'));
 
   child.on('close', (code) => {
     process.exit(code);

@@ -105,8 +105,9 @@ func TestCrashTrackerForgetsAttemptsAfterStableRun(t *testing.T) {
 	if _, _, ok := tracker.crashed(1, 6, start.Add(stableUptime), func() {}); !ok {
 		t.Fatal("crash after a stable run: want a restart")
 	}
-	if pending := tracker.close(); len(pending) != 1 {
-		t.Fatalf("pending = %v, want one", pending)
+	tracker.close()
+	if !tracker.pending(1) {
+		t.Fatal("restart is no longer pending after close")
 	}
 }
 
@@ -223,4 +224,118 @@ func TestWaitUntilListening(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("did not return on shutdown")
 	}
+}
+
+// crashedInstance returns a lifecycle whose instance 1 waits for its automatic
+// restart, which the test triggers itself.
+func crashedInstance(t *testing.T) (*LifecycleService, *testLifecycleDeps) {
+	t.Helper()
+	lc, deps := newTestLifecycle(t)
+	lc.crashes.delays = []time.Duration{time.Hour}
+	deps.repo.instances[1] = testInstance(1, "stopped", 3000)
+	if _, err := lc.Start(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	deps.crash(lc, 1)
+	return lc, deps
+}
+
+func TestLifecycleHoldKeepsCrashedInstanceDown(t *testing.T) {
+	lc, deps := crashedInstance(t)
+	release, err := lc.Hold(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The timer had already fired when the hold cancelled the restart.
+	restarted := make(chan struct{})
+	go func() { lc.restartAfterCrash(1); close(restarted) }()
+	started := make(chan error, 1)
+	go func() { _, err := lc.Start(context.Background(), 1); started <- err }()
+	time.Sleep(30 * time.Millisecond)
+	if got := deps.supervisor.StartCalls(); got != 1 {
+		t.Fatalf("start calls while held = %d, want 1", got)
+	}
+	release()
+	<-restarted
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	if got := deps.supervisor.StartCalls(); got != 2 {
+		t.Fatalf("start calls = %d, want only the user's start", got)
+	}
+}
+
+func TestLifecycleStopWinsOverFiredRestart(t *testing.T) {
+	lc, deps := crashedInstance(t)
+	if _, err := lc.Stop(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	lc.restartAfterCrash(1)
+	if got := deps.supervisor.StartCalls(); got != 1 {
+		t.Fatalf("start calls = %d, want 1", got)
+	}
+	if got := deps.repo.status(1); got != "stopped" {
+		t.Fatalf("status = %q, want stopped", got)
+	}
+}
+
+func TestLifecycleShutdownKeepsAdmittedStop(t *testing.T) {
+	lc, deps := crashedInstance(t)
+	// A stop that was admitted before shutdown finishes while it drains.
+	if !lc.gate.enter() {
+		t.Fatal("gate closed")
+	}
+	done := make(chan error, 1)
+	go func() { done <- lc.Shutdown(context.Background()) }()
+	eventually(t, "shutdown begins", lc.gate.closing)
+	if _, err := lc.stopWith(context.Background(), 1, false); err != nil {
+		t.Fatal(err)
+	}
+	lc.gate.leave()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := deps.repo.status(1); got != "stopped" {
+		t.Fatalf("status = %q, want stopped", got)
+	}
+}
+
+func TestLifecycleLaunchesNothingAfterForcedShutdown(t *testing.T) {
+	lc, deps := newTestLifecycle(t)
+	deps.repo.instances[1] = testInstance(1, "stopped", 3000)
+	if !lc.gate.enter() { // a start admitted before shutdown, still preparing
+		t.Fatal("gate closed")
+	}
+	defer lc.gate.leave()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := lc.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lc.startLocked(context.Background(), 1, false); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("start error = %v, want ErrShuttingDown", err)
+	}
+	if got := deps.supervisor.StartCalls(); got != 0 {
+		t.Fatalf("start calls = %d, want 0", got)
+	}
+}
+
+func TestShutdownGateWaitsForLaunchInProgress(t *testing.T) {
+	gate := newShutdownGate()
+	launched, ok := gate.beginLaunch()
+	if !ok {
+		t.Fatal("launch refused")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	drained := make(chan struct{})
+	go func() { gate.drain(ctx); close(drained) }()
+	select {
+	case <-drained:
+		t.Fatal("drained while a process is being launched")
+	case <-time.After(30 * time.Millisecond):
+	}
+	launched()
+	launched()
+	<-drained
 }

@@ -124,7 +124,7 @@ func TestCleanup_MediaAllFilesAndSubdirs(t *testing.T) {
 	media := filepath.Join(dir, "statics", "media")
 	writeFile(t, filepath.Join(media, "file1.png"))
 	writeFile(t, filepath.Join(media, "file2.txt"))
-	// nested subdir with content - removed recursively, counted as 1.
+	// nested subdir with content - emptied and removed.
 	writeFile(t, filepath.Join(media, "sub", "nested.bin"))
 
 	c := newCleanup(t, base, []instances.Instance{{ID: 2, Name: "i2"}}, nil)
@@ -132,7 +132,7 @@ func TestCleanup_MediaAllFilesAndSubdirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	// 2 files + 1 subdir = 3 deletion units.
+	// 2 files + 1 nested file.
 	if res.Deleted != 3 {
 		t.Fatalf("deleted = %d, want 3", res.Deleted)
 	}
@@ -562,10 +562,12 @@ func TestCleanup_PolicyKeepsRecentFilesAndCanDisable(t *testing.T) {
 	now := time.Now()
 	oldMedia, newMedia := filepath.Join(dir, "statics", "media", "old.mp4"), filepath.Join(dir, "statics", "media", "new.mp4")
 	oldJPEG, newJPEG := filepath.Join(dir, "storages", "old.jpg"), filepath.Join(dir, "storages", "new.jpg")
-	for _, path := range []string{oldMedia, newMedia, oldJPEG, newJPEG} {
+	oldDir := filepath.Join(dir, "statics", "media", "old")
+	nestedOld, nestedNew := filepath.Join(oldDir, "old.bin"), filepath.Join(oldDir, "new.bin")
+	for _, path := range []string{oldMedia, newMedia, oldJPEG, newJPEG, nestedOld, nestedNew} {
 		writeFile(t, path)
 	}
-	for _, path := range []string{oldMedia, oldJPEG} {
+	for _, path := range []string{oldMedia, oldJPEG, nestedOld, oldDir} {
 		if err := os.Chtimes(path, now, now.Add(-8*24*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
@@ -588,7 +590,10 @@ func TestCleanup_PolicyKeepsRecentFilesAndCanDisable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Deleted != 2 || exists(t, oldMedia) || exists(t, oldJPEG) || !exists(t, newMedia) || !exists(t, newJPEG) {
-		t.Fatalf("deleted = %d, want only the two old files gone", res.Deleted)
+	if exists(t, nestedOld) || !exists(t, nestedNew) {
+		t.Fatal("want only the old file in the old directory gone")
+	}
+	if res.Deleted != 3 || exists(t, oldMedia) || exists(t, oldJPEG) || !exists(t, newMedia) || !exists(t, newJPEG) {
+		t.Fatalf("deleted = %d, want only the three old files gone", res.Deleted)
 	}
 }

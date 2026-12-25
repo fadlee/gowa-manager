@@ -18,9 +18,19 @@ const FIELDS: Array<{ key: Exclude<keyof AnalyticsSettings, 'enabled'>; label: s
   { key: 'rollupRetentionDays', label: 'Keep hourly summaries for', unit: 'days', min: 1, max: 365, help: 'Hourly averages and peaks used for long ranges such as 7 or 30 days.' },
 ]
 
+function SettingsNotLoaded({ error, onRetry }: { error: Error | null; onRetry: () => void }) {
+  if (!error) return <div className="h-48 animate-pulse rounded-md bg-gray-100 dark:bg-gray-800" aria-busy="true" />
+  return (
+    <div role="alert" className="space-y-3">
+      <p className="text-sm text-red-600 dark:text-red-400">Failed to load settings: {error.message}</p>
+      <Button type="button" variant="outline" onClick={onRetry}>Try again</Button>
+    </div>
+  )
+}
+
 function AnalyticsSettingsCard() {
   const queryClient = useQueryClient()
-  const { data, isLoading } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: ANALYTICS_SETTINGS_KEY,
     queryFn: () => apiClient.getAnalyticsSettings(),
   })
@@ -48,55 +58,57 @@ function AnalyticsSettingsCard() {
         <CardDescription>Records resource usage of running instances for the charts in each instance's Analytics tab.</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !form ? (
-          <div className="h-48 animate-pulse rounded-md bg-gray-100 dark:bg-gray-800" aria-busy="true" />
+        {!form ? (
+          <SettingsNotLoaded error={error} onRetry={() => void refetch()} />
         ) : (
           <form
-            className="space-y-5"
             onSubmit={event => {
               event.preventDefault()
               if (!invalid) mutation.mutate(form)
             }}
           >
-            <label className="flex items-center justify-between gap-4">
-              <span>
-                <span className="block text-sm font-medium text-gray-900 dark:text-white">Record resource usage</span>
-                <span className="block text-sm text-gray-500 dark:text-gray-400">When off, no new samples are taken. Existing data stays until its retention ends.</span>
-              </span>
-              <Switch checked={form.enabled} onCheckedChange={enabled => setForm({ ...form, enabled })} aria-label="Record resource usage" />
-            </label>
-            {FIELDS.map(field => {
-              const value = form[field.key]
-              const outOfRange = !Number.isInteger(value) || value < field.min || value > field.max
-              return (
-                <div key={field.key} className="space-y-1">
-                  <label htmlFor={field.key} className="block text-sm font-medium text-gray-700 dark:text-gray-300">{field.label}</label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={field.key}
-                      type="number"
-                      inputMode="numeric"
-                      min={field.min}
-                      max={field.max}
-                      step={1}
-                      value={Number.isNaN(value) ? '' : value}
-                      onChange={event => setForm({ ...form, [field.key]: event.target.valueAsNumber })}
-                      aria-invalid={outOfRange}
-                      aria-describedby={`${field.key}-help`}
-                      className="w-32"
-                    />
-                    <span className="text-sm text-gray-600 dark:text-gray-400">{field.unit}</span>
+            {/* Locked while saving: the saved values replace the form. */}
+            <fieldset disabled={mutation.isPending} className="min-w-0 space-y-5">
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium text-gray-900 dark:text-white">Record resource usage</span>
+                  <span className="block text-sm text-gray-500 dark:text-gray-400">When off, no new samples are taken. Existing data stays until its retention ends.</span>
+                </span>
+                <Switch checked={form.enabled} onCheckedChange={enabled => setForm({ ...form, enabled })} aria-label="Record resource usage" />
+              </label>
+              {FIELDS.map(field => {
+                const value = form[field.key]
+                const outOfRange = !Number.isInteger(value) || value < field.min || value > field.max
+                return (
+                  <div key={field.key} className="space-y-1">
+                    <label htmlFor={field.key} className="block text-sm font-medium text-gray-700 dark:text-gray-300">{field.label}</label>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        id={field.key}
+                        type="number"
+                        inputMode="numeric"
+                        min={field.min}
+                        max={field.max}
+                        step={1}
+                        value={Number.isNaN(value) ? '' : value}
+                        onChange={event => setForm({ ...form, [field.key]: event.target.valueAsNumber })}
+                        aria-invalid={outOfRange}
+                        aria-describedby={`${field.key}-help`}
+                        className="w-32"
+                      />
+                      <span className="text-sm text-gray-600 dark:text-gray-400">{field.unit}</span>
+                    </div>
+                    <p id={`${field.key}-help`} className={outOfRange ? 'text-sm text-red-600 dark:text-red-400' : 'text-sm text-gray-500 dark:text-gray-400'}>
+                      {outOfRange ? `Enter a whole number from ${field.min} to ${field.max}.` : field.help}
+                    </p>
                   </div>
-                  <p id={`${field.key}-help`} className={outOfRange ? 'text-sm text-red-600 dark:text-red-400' : 'text-sm text-gray-500 dark:text-gray-400'}>
-                    {outOfRange ? `Enter a whole number from ${field.min} to ${field.max}.` : field.help}
-                  </p>
-                </div>
-              )
-            })}
-            <div className="flex gap-2">
-              <Button type="submit" disabled={!dirty || !!invalid || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
-              {dirty && <Button type="button" variant="outline" onClick={() => data && setForm(data)}>Reset</Button>}
-            </div>
+                )
+              })}
+              <div className="flex gap-2">
+                <Button type="submit" disabled={!dirty || !!invalid || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
+                {dirty && <Button type="button" variant="outline" onClick={() => data && setForm(data)}>Reset</Button>}
+              </div>
+            </fieldset>
           </form>
         )}
       </CardContent>
@@ -110,7 +122,7 @@ const MAX_MEDIA_RETENTION_DAYS = 365
 
 function MaintenanceSettingsCard() {
   const queryClient = useQueryClient()
-  const { data, isLoading } = useQuery({
+  const { data, error, refetch } = useQuery({
     queryKey: MAINTENANCE_SETTINGS_KEY,
     queryFn: () => apiClient.getMaintenanceSettings(),
   })
@@ -139,57 +151,59 @@ function MaintenanceSettingsCard() {
         <CardDescription>What the manager does on its own in the background.</CardDescription>
       </CardHeader>
       <CardContent>
-        {isLoading || !form ? (
-          <div className="h-48 animate-pulse rounded-md bg-gray-100 dark:bg-gray-800" aria-busy="true" />
+        {!form ? (
+          <SettingsNotLoaded error={error} onRetry={() => void refetch()} />
         ) : (
           <form
-            className="space-y-5"
             onSubmit={event => {
               event.preventDefault()
               if (!invalid) mutation.mutate(form)
             }}
           >
-            <label className="flex items-center justify-between gap-4">
-              <span>
-                <span className="block text-sm font-medium text-gray-900 dark:text-white">Update GOWA automatically</span>
-                <span className="block text-sm text-gray-500 dark:text-gray-400">Installs new GOWA releases and restarts running instances that use the latest version. When off, you install versions yourself.</span>
-              </span>
-              <Switch checked={form.autoUpdateEnabled} onCheckedChange={autoUpdateEnabled => setForm({ ...form, autoUpdateEnabled })} aria-label="Update GOWA automatically" />
-            </label>
-            <label className="flex items-center justify-between gap-4">
-              <span>
-                <span className="block text-sm font-medium text-gray-900 dark:text-white">Delete old media every day</span>
-                <span className="block text-sm text-gray-500 dark:text-gray-400">Runs at midnight UTC and removes media files that instances downloaded.</span>
-              </span>
-              <Switch checked={form.mediaCleanupEnabled} onCheckedChange={mediaCleanupEnabled => setForm({ ...form, mediaCleanupEnabled })} aria-label="Delete old media every day" />
-            </label>
-            <div className="space-y-1">
-              <label htmlFor="mediaRetentionDays" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Keep media for</label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="mediaRetentionDays"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={MAX_MEDIA_RETENTION_DAYS}
-                  step={1}
-                  disabled={!form.mediaCleanupEnabled}
-                  value={Number.isNaN(days) ? '' : days}
-                  onChange={event => setForm({ ...form, mediaRetentionDays: event.target.valueAsNumber })}
-                  aria-invalid={invalid}
-                  aria-describedby="mediaRetentionDays-help"
-                  className="w-32"
-                />
-                <span className="text-sm text-gray-600 dark:text-gray-400">days</span>
+            {/* Locked while saving: the saved values replace the form. */}
+            <fieldset disabled={mutation.isPending} className="min-w-0 space-y-5">
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium text-gray-900 dark:text-white">Update GOWA automatically</span>
+                  <span className="block text-sm text-gray-500 dark:text-gray-400">Installs new GOWA releases and restarts running instances that use the latest version. When off, you install versions yourself.</span>
+                </span>
+                <Switch checked={form.autoUpdateEnabled} onCheckedChange={autoUpdateEnabled => setForm({ ...form, autoUpdateEnabled })} aria-label="Update GOWA automatically" />
+              </label>
+              <label className="flex items-center justify-between gap-4">
+                <span>
+                  <span className="block text-sm font-medium text-gray-900 dark:text-white">Delete old media every day</span>
+                  <span className="block text-sm text-gray-500 dark:text-gray-400">Runs at midnight UTC and removes media files that instances downloaded.</span>
+                </span>
+                <Switch checked={form.mediaCleanupEnabled} onCheckedChange={mediaCleanupEnabled => setForm({ ...form, mediaCleanupEnabled })} aria-label="Delete old media every day" />
+              </label>
+              <div className="space-y-1">
+                <label htmlFor="mediaRetentionDays" className="block text-sm font-medium text-gray-700 dark:text-gray-300">Keep media for</label>
+                <div className="flex items-center gap-2">
+                  <Input
+                    id="mediaRetentionDays"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={MAX_MEDIA_RETENTION_DAYS}
+                    step={1}
+                    disabled={!form.mediaCleanupEnabled}
+                    value={Number.isNaN(days) ? '' : days}
+                    onChange={event => setForm({ ...form, mediaRetentionDays: event.target.valueAsNumber })}
+                    aria-invalid={invalid}
+                    aria-describedby="mediaRetentionDays-help"
+                    className="w-32"
+                  />
+                  <span className="text-sm text-gray-600 dark:text-gray-400">days</span>
+                </div>
+                <p id="mediaRetentionDays-help" className={invalid ? 'text-sm text-red-600 dark:text-red-400' : 'text-sm text-gray-500 dark:text-gray-400'}>
+                  {invalid ? `Enter a whole number from 0 to ${MAX_MEDIA_RETENTION_DAYS}.` : 'With 0, all media is deleted at every cleanup.'}
+                </p>
               </div>
-              <p id="mediaRetentionDays-help" className={invalid ? 'text-sm text-red-600 dark:text-red-400' : 'text-sm text-gray-500 dark:text-gray-400'}>
-                {invalid ? `Enter a whole number from 0 to ${MAX_MEDIA_RETENTION_DAYS}.` : 'With 0, all media is deleted at every cleanup.'}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button type="submit" disabled={!dirty || invalid || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
-              {dirty && <Button type="button" variant="outline" onClick={() => data && setForm(data)}>Reset</Button>}
-            </div>
+              <div className="flex gap-2">
+                <Button type="submit" disabled={!dirty || invalid || mutation.isPending}>{mutation.isPending ? 'Saving…' : 'Save'}</Button>
+                {dirty && <Button type="button" variant="outline" onClick={() => data && setForm(data)}>Reset</Button>}
+              </div>
+            </fieldset>
           </form>
         )}
       </CardContent>

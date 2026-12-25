@@ -398,3 +398,25 @@ func TestLatestIgnoresPrereleases(t *testing.T) {
 		t.Fatalf("latestReleaseTag = %q, want v1.1.0", got)
 	}
 }
+
+func TestPrereleasesDoNotBecomeLatest(t *testing.T) {
+	dataDir := t.TempDir()
+	service := NewService(dataDir, &fakeReleaseLister{releases: []GitHubRelease{{TagName: "v2.0.0-rc.1", Prerelease: true}}})
+	writeBinary(t, dataDir, "v2.0.0-rc.1", []byte("x"), time.Now())
+	if got := service.ResolveLatestInstalled(); got != "v2.0.0-rc.1" {
+		t.Fatalf("latest = %q, want the only installed version", got)
+	}
+	writeBinary(t, dataDir, "v1.0.0", []byte("x"), time.Now())
+	if got := service.ResolveLatestInstalled(); got != "v1.0.0" {
+		t.Fatalf("latest = %q, want v1.0.0", got)
+	}
+
+	// A page of releases that has only prereleases still lists them.
+	available, err := service.GetAvailableVersions(context.Background(), 1)
+	if err != nil || len(available) != 1 || available[0].Version != "v2.0.0-rc.1" {
+		t.Fatalf("available = %+v, error = %v", available, err)
+	}
+	if ok, err := service.IsVersionAvailable(context.Background(), "latest"); ok || err != nil {
+		t.Fatalf("latest available = %v, error = %v", ok, err)
+	}
+}

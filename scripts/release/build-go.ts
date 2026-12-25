@@ -40,7 +40,7 @@ interface Target {
   outfile: string
 }
 
-const TARGETS: Target[] = [
+export const TARGETS: Target[] = [
   { goos: 'linux', goarch: 'amd64', outfile: 'gowa-manager-linux-amd64' },
   { goos: 'linux', goarch: 'arm64', outfile: 'gowa-manager-linux-arm64' },
   { goos: 'darwin', goarch: 'amd64', outfile: 'gowa-manager-macos-amd64' },
@@ -137,4 +137,4 @@ async function main() {
   for (const f of built) console.log(`  ${f}`)
 }
 
-await main()
+if (import.meta.main) await main()

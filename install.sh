@@ -43,8 +43,10 @@ esac
 ASSET="gowa-manager-${OS}-${ARCH}${EXT}"
 echo -e "${BLUE}📋 Detected platform: ${OS}-${ARCH}${NC}"
 
-# Download to a private temporary folder; only a verified binary is installed.
-TEMP_DIR=$(mktemp -d)
+# Download to a private folder next to the target: /tmp may not allow running
+# the binary, and only a verified one is moved into place.
+mkdir -p "$INSTALL_DIR"
+TEMP_DIR=$(mktemp -d "$INSTALL_DIR/.gowa-manager.XXXXXX")
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
 download() { # <file name>
@@ -78,7 +80,6 @@ echo -e "${BLUE}🧪 Testing the binary...${NC}"
 chmod +x "$TEMP_DIR/$ASSET"
 VERSION=$("$TEMP_DIR/$ASSET" --version) || fail "The binary does not run on this system. Nothing was installed."
 
-mkdir -p "$INSTALL_DIR"
 INSTALL_PATH="${INSTALL_DIR}/gowa-manager${EXT}"
 mv -f "$TEMP_DIR/$ASSET" "$INSTALL_PATH"
 echo -e "${GREEN}✅ Installed to: ${INSTALL_PATH}${NC}"

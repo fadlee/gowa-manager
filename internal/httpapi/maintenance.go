@@ -20,11 +20,21 @@ func registerMaintenanceRoutes(mux *http.ServeMux, store MaintenanceSettings) {
 		writeJSON(w, http.StatusOK, store.Settings())
 	})
 	mux.HandleFunc("PUT /api/system/maintenance/settings", requireSuperadminUser(func(w http.ResponseWriter, r *http.Request) {
-		var req maintenance.Settings
+		// Pointers tell a missing or null field from false and 0. Taking it
+		// for 0 would delete all media at the next cleanup.
+		var req struct {
+			AutoUpdateEnabled   *bool `json:"autoUpdateEnabled"`
+			MediaCleanupEnabled *bool `json:"mediaCleanupEnabled"`
+			MediaRetentionDays  *int  `json:"mediaRetentionDays"`
+		}
 		if !decodeRequest(w, r, &req) {
 			return
 		}
-		settings, err := store.UpdateSettings(r.Context(), req)
+		if req.AutoUpdateEnabled == nil || req.MediaCleanupEnabled == nil || req.MediaRetentionDays == nil {
+			writeValidation(w, "autoUpdateEnabled, mediaCleanupEnabled and mediaRetentionDays are required")
+			return
+		}
+		settings, err := store.UpdateSettings(r.Context(), maintenance.Settings{AutoUpdateEnabled: *req.AutoUpdateEnabled, MediaCleanupEnabled: *req.MediaCleanupEnabled, MediaRetentionDays: *req.MediaRetentionDays})
 		if errors.Is(err, maintenance.ErrInvalidSettings) {
 			writeValidation(w, err.Error())
 			return

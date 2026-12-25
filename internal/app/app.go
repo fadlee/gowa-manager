@@ -169,7 +169,10 @@ func Run(ctx context.Context, opts Options) error {
 	}
 	// The ownership lock is held and nothing has been started yet, so any
 	// process running a GOWA binary of this data directory is a leftover.
-	if stopped, err := supervisor.StopOrphans(ctx, filepath.Join(opts.Config.DataDir, "bin")); err != nil {
+	if stopped, err := supervisor.StopOrphans(ctx, filepath.Join(opts.Config.DataDir, "bin")); errors.Is(err, supervisor.ErrOrphanRunning) {
+		// Starting its instance again would run two processes on one session.
+		return err
+	} else if err != nil {
 		logger.Error("failed to stop leftover instance processes", "error", err)
 	} else if stopped > 0 {
 		logger.Warn("stopped instance processes left behind by a previous manager", "count", stopped)
@@ -286,6 +289,13 @@ func Run(ctx context.Context, opts Options) error {
 		_ = server.Close()
 	} else {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		go func() {
+			select {
+			case <-opts.ForceShutdown:
+				cancel()
+			case <-shutdownCtx.Done():
+			}
+		}()
 		if err := server.Shutdown(shutdownCtx); err != nil {
 			_ = server.Close()
 		}
@@ -585,9 +595,8 @@ func (a *appLifecycleCallbacks) PersistSupervisorExit(snapshot supervisor.Proces
 	a.service().PersistSupervisorExit(snapshot)
 }
 
-func (a appServiceLifecycle) Stop(ctx context.Context, id int64) (instances.Status, error) {
-	status, err := a.service.Stop(ctx, id)
-	return instances.Status{State: status.Status}, err
+func (a appServiceLifecycle) Hold(ctx context.Context, id int64) (func(), error) {
+	return a.service.Hold(ctx, id)
 }
 
 func (a appServiceLifecycle) Status(ctx context.Context, id int64) (instances.Status, error) {

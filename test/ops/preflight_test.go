@@ -88,6 +88,9 @@ func buildManager(root string) (string, error) {
 
 // TestMain removes the shared manager build after all tests ran.
 func TestMain(m *testing.M) {
+	// Managers started here must not download GOWA from GitHub: a slow network
+	// would fail the readiness checks.
+	os.Setenv("GOWA_SKIP_STARTUP_INSTALL", "1")
 	code := m.Run()
 	if managerBuild.path != "" {
 		_ = os.RemoveAll(filepath.Dir(managerBuild.path))

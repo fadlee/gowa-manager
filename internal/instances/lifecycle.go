@@ -156,6 +156,11 @@ func (s *LifecycleService) startLocked(ctx context.Context, id int64, automatic 
 	startMu.mu.Lock()
 	defer s.releaseStartLock(id, startMu)
 
+	// A stop cancels the restart before it waits for the start lock, so
+	// this cannot bring back an instance the user stopped.
+	if automatic && !s.crashes.pending(id) {
+		return LifecycleStatus{}, errRestartCancelled
+	}
 	instance, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return LifecycleStatus{}, err
@@ -185,7 +190,21 @@ func (s *LifecycleService) startLocked(ctx context.Context, id int64, automatic 
 		startConfig.Stdout = stdout
 		startConfig.Stderr = stderr
 	}
+	launched, ok := s.gate.beginLaunch()
+	if !ok {
+		s.flushLogWriters(id)
+		return LifecycleStatus{}, ErrShuttingDown
+	}
+	defer launched()
+	ready := startConfig.Ready
+	startConfig.Ready = func(ctx context.Context, snapshot supervisor.ProcessSnapshot) error {
+		launched() // the process is registered now
+		return ready(ctx, snapshot)
+	}
+	// Recorded before the launch: the version is in use from then on.
+	s.setRunningVersion(id, versionFromBinaryPath(path))
 	snapshot, err := s.supervisor.Start(ctx, startConfig)
+	launched()
 	if err != nil {
 		s.flushLogWriters(id)
 		if errors.Is(err, supervisor.ErrProcessExited) {
@@ -193,7 +212,6 @@ func (s *LifecycleService) startLocked(ctx context.Context, id int64, automatic 
 		}
 		return LifecycleStatus{}, s.persistFailed(ctx, id, err)
 	}
-	s.setRunningVersion(id, versionFromBinaryPath(path))
 	s.crashes.started(id, snapshot, automatic)
 	if current, ok := s.supervisor.Status(id); !ok || current.PID != snapshot.PID || current.State != supervisor.StateRunning {
 		// Stopped or crashed again already; that outcome is saved.
@@ -460,6 +478,52 @@ func (s *LifecycleService) ensurePort(ctx context.Context, instance Instance) (i
 
 func (s *LifecycleService) stopWith(ctx context.Context, id int64, force bool) (LifecycleStatus, error) {
 	s.crashes.forget(id)
+	if !s.processActive(id) {
+		// A start may be about to launch the process: let it, then stop it.
+		startMu := s.acquireStartLock(id)
+		startMu.mu.Lock()
+		defer s.releaseStartLock(id, startMu)
+	}
+	return s.stopProcess(ctx, id, force)
+}
+
+// Hold stops the instance, cancels a pending automatic restart, and keeps the
+// instance from starting until release is called. Use it to change files the
+// process works with.
+func (s *LifecycleService) Hold(ctx context.Context, id int64) (release func(), err error) {
+	ctx = context.WithoutCancel(ctx)
+	if !s.gate.enter() {
+		return nil, ErrShuttingDown
+	}
+	s.crashes.forget(id)
+	if s.processActive(id) {
+		// Also ends a start that still waits for the port.
+		if _, err := s.stopProcess(ctx, id, false); err != nil && !errors.Is(err, supervisor.ErrNotRunning) {
+			s.gate.leave()
+			return nil, err
+		}
+	}
+	startMu := s.acquireStartLock(id)
+	startMu.mu.Lock()
+	release = func() {
+		s.releaseStartLock(id, startMu)
+		s.gate.leave()
+	}
+	// Another start may have come first.
+	if _, err := s.stopProcess(ctx, id, false); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
+func (s *LifecycleService) processActive(id int64) bool {
+	snapshot, ok := s.supervisor.Status(id)
+	return ok && snapshot.State != supervisor.StateStopped && snapshot.State != supervisor.StateFailed
+}
+
+func (s *LifecycleService) stopProcess(ctx context.Context, id int64, force bool) (LifecycleStatus, error) {
+	s.crashes.forget(id)
 	instance, err := s.repo.FindByID(ctx, id)
 	if err != nil {
 		return LifecycleStatus{}, err
@@ -600,7 +664,7 @@ func (s *LifecycleService) RunningVersions() []string {
 	defer s.versionsMu.Unlock()
 	versions := make([]string, 0, len(s.runningVersions))
 	for id, version := range s.runningVersions {
-		if snapshot, ok := s.supervisor.Status(id); ok && snapshot.State != supervisor.StateStopped && snapshot.State != supervisor.StateFailed {
+		if s.processActive(id) {
 			versions = append(versions, version)
 		}
 	}

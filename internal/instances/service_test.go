@@ -884,11 +884,11 @@ func (l *fakeLifecycle) Status(context.Context, int64) (Status, error) {
 	return l.status, l.err
 }
 
-func (l *fakeLifecycle) Stop(_ context.Context, id int64) (Status, error) {
+func (l *fakeLifecycle) Hold(_ context.Context, id int64) (func(), error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stopped = append(l.stopped, id)
-	return Status{State: "stopped"}, l.stopErr
+	return func() {}, l.stopErr
 }
 
 type fakeDeviceCacheCleaner struct {

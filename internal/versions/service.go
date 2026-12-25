@@ -98,11 +98,13 @@ func (s *Service) GetAvailableVersions(ctx context.Context, limit int) ([]Versio
 	result := []VersionInfo{}
 	latestTag := latestReleaseTag(releases)
 	latestInfo, latestInstalled := installedByVersion[latestTag]
-	latestPath, err := s.versionBinaryPath(latestTag)
-	if err != nil {
-		return nil, err
+	if latestTag != "" { // "" when the page only has prereleases
+		latestPath, err := s.versionBinaryPath(latestTag)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, VersionInfo{Version: "latest", Path: latestPath, Installed: latestInstalled, IsLatest: true, Size: latestInfo.Size, InstalledAt: latestInfo.InstalledAt})
 	}
-	result = append(result, VersionInfo{Version: "latest", Path: latestPath, Installed: latestInstalled, IsLatest: true, Size: latestInfo.Size, InstalledAt: latestInfo.InstalledAt})
 	for _, release := range releases {
 		info, ok := installedByVersion[release.TagName]
 		entry := VersionInfo{Version: release.TagName, Path: s.GetVersionBinaryPath(release.TagName), Installed: ok, IsLatest: release.TagName == latestTag}
@@ -121,7 +123,11 @@ func (s *Service) IsVersionAvailable(ctx context.Context, version string) (bool,
 		if err != nil || len(releases) == 0 {
 			return false, nil
 		}
-		path, err := s.versionBinaryPath(latestReleaseTag(releases))
+		latestTag := latestReleaseTag(releases)
+		if latestTag == "" {
+			return false, nil
+		}
+		path, err := s.versionBinaryPath(latestTag)
 		if err != nil {
 			return false, err
 		}
@@ -260,7 +266,14 @@ func (s *Service) resolveLatestVersionFromEntries(entries []os.DirEntry) string 
 	if len(versions) == 0 {
 		return ""
 	}
-	sort.Slice(versions, func(i, j int) bool { return compareVersions(versions[i], versions[j]) > 0 })
+	// A prerelease (v2.0.0-rc.1) installed on purpose must not take over the
+	// instances that follow "latest". It only counts when nothing else is there.
+	sort.Slice(versions, func(i, j int) bool {
+		if a, b := strings.Contains(versions[i], "-"), strings.Contains(versions[j], "-"); a != b {
+			return b
+		}
+		return compareVersions(versions[i], versions[j]) > 0
+	})
 	return versions[0]
 }
 

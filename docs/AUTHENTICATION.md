@@ -94,4 +94,4 @@ Instances are served at `/app/<instance-key>/...`. These proxy paths do **not** 
 
 Browsers cannot send an `Authorization` header when they open a WebSocket. To keep the GOWA multi-device page working, the WebSocket proxy adds the instance's first Basic Auth pair when the request has no `Authorization` header. This means anyone who can reach an instance's WebSocket URL can use that connection without the GOWA credentials.
 
-The manager removes its own session cookie from requests it forwards, so an instance never sees a manager login.
+The manager removes its own session cookie from requests it forwards, so an instance never sees a manager session. An `Authorization` header is forwarded as it is: send the instance's own credentials to `/app/...`, not your manager password or API key.

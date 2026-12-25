@@ -204,6 +204,16 @@ func TestParseTrustedProxies(t *testing.T) {
 	if err != nil || len(cfg.TrustedProxies) != 1 || cfg.TrustedProxies[0].String() != "192.0.2.1/32" {
 		t.Fatalf("flag: TrustedProxies = %v, error = %v", cfg.TrustedProxies, err)
 	}
+	cfg, _, err = Parse(nil, env(map[string]string{"TRUSTED_PROXIES": "::ffff:10.1.2.3/104,2001:db8::1/32"}))
+	want = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("2001:db8::/32")}
+	if err != nil || !slices.Equal(cfg.TrustedProxies, want) {
+		t.Fatalf("mapped CIDR: TrustedProxies = %v, error = %v", cfg.TrustedProxies, err)
+	}
+	for _, args := range [][]string{{"--help"}, {"--version"}, {"reset-password", "admin"}} {
+		if _, _, err := Parse(args, env(map[string]string{"TRUSTED_PROXIES": "proxy.local"})); err != nil {
+			t.Fatalf("%v: error = %v, want the server-only setting ignored", args, err)
+		}
+	}
 	if _, _, err := Parse(nil, env(map[string]string{"TRUSTED_PROXIES": "proxy.local"})); err == nil {
 		t.Fatal("invalid proxy: error = nil")
 	}

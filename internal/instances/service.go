@@ -16,7 +16,9 @@ type PortAllocator interface {
 }
 
 type Lifecycle interface {
-	Stop(context.Context, int64) (Status, error)
+	// Hold stops the instance and keeps it from starting until release is
+	// called.
+	Hold(context.Context, int64) (release func(), err error)
 	// Status is reserved for runtime reconciliation paths that need to observe
 	// process state without mutating it.
 	Status(context.Context, int64) (Status, error)
@@ -196,9 +198,11 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.stopIfRunning(ctx, instance); err != nil {
+	release, err := s.hold(ctx, instance)
+	if err != nil {
 		return err
 	}
+	defer release()
 	trash, err := s.fs.StageDelete(ctx, id)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -226,9 +230,11 @@ func (s *Service) ResetData(ctx context.Context, id int64) error {
 	if err != nil {
 		return err
 	}
-	if err := s.stopIfRunning(ctx, instance); err != nil {
+	release, err := s.hold(ctx, instance)
+	if err != nil {
 		return err
 	}
+	defer release()
 	trash, err := s.fs.StageDelete(ctx, id)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -291,21 +297,22 @@ func (s *Service) removeReplacementAndRestore(ctx context.Context, id int64, tra
 	return s.fs.Restore(context.Background(), trash)
 }
 
-func (s *Service) stopIfRunning(ctx context.Context, instance Instance) error {
-	switch instance.Status {
-	case "running", "starting", "stopping":
-	default:
-		return nil
-	}
+// hold stops the instance and keeps it stopped until release is called.
+func (s *Service) hold(ctx context.Context, instance Instance) (release func(), err error) {
 	if s.lifecycle == nil {
-		return ErrRuntimeNotReady
+		switch instance.Status {
+		case "running", "starting", "stopping":
+			return nil, ErrRuntimeNotReady
+		}
+		return func() {}, nil
 	}
-	if _, err := s.lifecycle.Stop(ctx, instance.ID); err != nil {
-		return err
+	release, err = s.lifecycle.Hold(ctx, instance.ID)
+	if err != nil {
+		return nil, err
 	}
 	s.clearDeviceCache(instance.ID)
 	s.clearMonitorCache(instance.ID)
-	return nil
+	return release, nil
 }
 
 func (s *Service) clearDeviceCache(id int64) {

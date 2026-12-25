@@ -250,7 +250,7 @@ The `VersionSelector` component provides:
 5. **Extraction**: Extract binary to versioned directory
 6. **Permissions**: Make binary executable (Unix systems)
 
-Prereleases can be installed by name, but are never used for `latest`.
+Prereleases (such as `v9.0.0-rc.1`) can be installed by name. Instances set to `latest` do not use them, unless no other version is installed.
 
 ### Automatic Updates
 
