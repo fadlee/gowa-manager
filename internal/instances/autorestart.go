@@ -32,7 +32,7 @@ type crashRun struct {
 	pid       int
 	startedAt time.Time
 	attempts  int
-	timer     *time.Timer // non-nil while a restart is pending
+	timer     *time.Timer // non-nil from a crash until the restart succeeded
 }
 
 func newCrashTracker() *crashTracker {
@@ -98,7 +98,11 @@ func (t *crashTracker) retry(id int64, restart func()) (delay time.Duration, att
 }
 
 func (t *crashTracker) scheduleLocked(run *crashRun, restart func()) (time.Duration, int, bool) {
-	if t.closed || run.attempts >= len(t.delays) {
+	if t.closed {
+		return 0, run.attempts, false // still pending, for the next manager start
+	}
+	if run.attempts >= len(t.delays) {
+		run.timer = nil
 		return 0, run.attempts, false
 	}
 	delay := t.delays[run.attempts]
@@ -107,41 +111,39 @@ func (t *crashTracker) scheduleLocked(run *crashRun, restart func()) (time.Durat
 	return delay, run.attempts, true
 }
 
-// close cancels every pending restart, refuses new ones, and returns the
-// instances that were waiting for one.
-func (t *crashTracker) close() []int64 {
+// pending reports whether the instance crashed and still waits for its
+// automatic restart. A start or stop by a user ends that.
+func (t *crashTracker) pending(id int64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	run := t.runs[id]
+	return run != nil && run.timer != nil
+}
+
+// close stops the timers and refuses new restarts. Pending restarts stay
+// pending.
+func (t *crashTracker) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.closed = true
-	var pending []int64
-	for id, run := range t.runs {
-		if run.timer != nil && run.timer.Stop() {
-			pending = append(pending, id)
+	for _, run := range t.runs {
+		if run.timer != nil {
+			run.timer.Stop()
 		}
 	}
-	return pending
 }
+
+// errRestartCancelled ends an automatic restart that is no longer wanted.
+var errRestartCancelled = errors.New("automatic restart was cancelled")
 
 // restartAfterCrash is the crash tracker's timer callback.
 func (s *LifecycleService) restartAfterCrash(id int64) {
-	ctx := context.Background()
-	// The instance may have been stopped, reset, or deleted meanwhile.
-	instance, err := s.repo.FindByID(ctx, id)
-	if err != nil || instance.Status != string(supervisor.StateFailed) {
-		s.crashes.forget(id)
+	_, err := s.start(context.Background(), id, true)
+	if err == nil || errors.Is(err, errRestartCancelled) || errors.Is(err, ErrShuttingDown) {
 		return
 	}
-	s.logInfo("restarting crashed instance", "instance", id)
-	_, err = s.start(ctx, id, true)
-	if errors.Is(err, ErrShuttingDown) {
-		// Leave the restart to the next manager start.
-		_, _ = s.repo.UpdateStatus(ctx, id, string(supervisor.StateRunning), nil)
-		return
-	}
-	if err != nil {
-		delay, attempt, ok := s.crashes.retry(id, func() { s.restartAfterCrash(id) })
-		s.logRestartPlan(id, delay, attempt, ok)
-	}
+	delay, attempt, ok := s.crashes.retry(id, func() { s.restartAfterCrash(id) })
+	s.logRestartPlan(id, delay, attempt, ok)
 }
 
 func (s *LifecycleService) logRestartPlan(id int64, delay time.Duration, attempt int, ok bool) {

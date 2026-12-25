@@ -180,10 +180,9 @@ func (c *Cleanup) cleanStorageJpegs(ctx context.Context, dir string, expired fun
 	return n
 }
 
-// cleanMediaFiles deletes every expired entry (files and subdirectories) from
-// dir.
-// Subdirectories are removed recursively and counted as a single deletion
-// unit. Missing dir => 0. Per-entry errors are logged and skipped.
+// cleanMediaFiles deletes every expired file in dir and its subdirectories,
+// and the old subdirectories that are empty afterwards. It returns the number
+// of files. Missing dir => 0. Per-entry errors are logged and skipped.
 func (c *Cleanup) cleanMediaFiles(ctx context.Context, dir string, expired func(os.DirEntry) bool) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -197,16 +196,16 @@ func (c *Cleanup) cleanMediaFiles(ctx context.Context, dir string, expired func(
 		if err := ctx.Err(); err != nil {
 			return n
 		}
-		if !expired(e) {
+		path := filepath.Join(dir, e.Name())
+		old := expired(e) // before deleting files in it changes a directory's time
+		if e.IsDir() {
+			n += c.cleanMediaFiles(ctx, path, expired)
+			if old {
+				_ = os.Remove(path) // fails while it still holds files
+			}
 			continue
 		}
-		path := filepath.Join(dir, e.Name())
-		if e.IsDir() {
-			if err := os.RemoveAll(path); err != nil {
-				c.logger.Warn("cleanup: failed to remove media subdir", "error", err)
-				continue
-			}
-			n++
+		if !old {
 			continue
 		}
 		if err := os.Remove(path); err != nil {

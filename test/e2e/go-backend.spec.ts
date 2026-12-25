@@ -513,12 +513,46 @@ test.describe('Go backend E2E', () => {
     await expect(autoUpdate).toBeChecked();
     await autoUpdate.click();
     await form.getByLabel('Keep media for').fill('7');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/api/system/maintenance/settings') && r.request().method() === 'PUT');
     await form.getByRole('button', { name: 'Save' }).click();
-    await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect((await saved).ok()).toBe(true);
 
     await page.reload();
     await expect(autoUpdate).not.toBeChecked();
     await expect(form.getByLabel('Keep media for')).toHaveValue('7');
+  });
+
+  for (const storage of ['available', 'blocked']) test(`a page that cannot be loaded offers a reload instead of looping (storage ${storage})`, async ({ page }) => {
+    if (storage === 'blocked') {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'sessionStorage', { get: () => { throw new Error('blocked'); } });
+      });
+    }
+    await login(page);
+    let requests = 0;
+    await page.route('**/assets/AccountPage-*.js', (route) => {
+      requests++;
+      return route.abort();
+    });
+    await page.goto(`${baseURL}/account`);
+    await expect(page.getByText('This page could not be loaded.')).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(requests).toBe(2); // the first load and one automatic reload
+
+    await page.unroute('**/assets/AccountPage-*.js');
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await expect(page.getByRole('heading', { name: 'My account' })).toBeVisible();
+  });
+
+  test('settings that fail to load can be retried', async ({ page }) => {
+    await login(page);
+    await page.route('**/api/system/maintenance/settings', (route) => route.fulfill({ status: 500, json: { error: 'boom' } }));
+    await page.goto(`${baseURL}/settings`);
+    const retry = page.getByRole('button', { name: 'Try again' });
+    await expect(retry).toBeVisible({ timeout: 15_000 });
+    await page.unroute('**/api/system/maintenance/settings');
+    await retry.click();
+    await expect(page.getByRole('switch', { name: 'Update GOWA automatically' })).toBeVisible();
   });
 
   test('no console errors or API 5xx across full flow', async ({ page }) => {

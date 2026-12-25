@@ -423,7 +423,8 @@ The manager owns the GOWA processes it starts:
   status and start again with the manager. A second signal kills them at once.
 - **Manager crash.** Instances survive when the manager is killed. The next
   manager stops every process that runs from `{DATA_DIR}/bin` before it starts
-  the instances again, so none runs twice.
+  the instances again, so none runs twice. If one cannot be stopped, the manager
+  exits with an error that names its PID.
 
 ---
 

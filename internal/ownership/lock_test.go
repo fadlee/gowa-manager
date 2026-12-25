@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -145,5 +146,29 @@ func TestAcquireContextCanceled(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("AcquireContext() error = %v, want context.Canceled", err)
+	}
+}
+
+func TestAcquireCreatesPrivateDataDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no POSIX file modes")
+	}
+	for name, acquire := range map[string]func(string) (*Lock, error){
+		"Acquire":        Acquire,
+		"AcquireContext": func(dir string) (*Lock, error) { return AcquireContext(context.Background(), dir) },
+	} {
+		dir := filepath.Join(t.TempDir(), "data")
+		lock, err := acquire(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Release()
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o700 {
+			t.Errorf("%s: mode = %o, want 700", name, got)
+		}
 	}
 }

@@ -48,7 +48,7 @@ go test ./...
 go test -race ./cmd/... ./internal/...
 
 # Frontend: type-check, then build
-cd client && bun run typecheck && bun run build
+(cd client && bun run typecheck && bun run build)
 
 # Script tests (CI workflows, Docker runtime, release artifacts)
 bun test scripts

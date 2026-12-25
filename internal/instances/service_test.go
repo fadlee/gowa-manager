@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -876,6 +877,7 @@ type fakeLifecycle struct {
 	err     error
 	stopErr error
 	stopped []int64
+	onHold  func()
 }
 
 func (l *fakeLifecycle) Status(context.Context, int64) (Status, error) {
@@ -884,11 +886,14 @@ func (l *fakeLifecycle) Status(context.Context, int64) (Status, error) {
 	return l.status, l.err
 }
 
-func (l *fakeLifecycle) Stop(_ context.Context, id int64) (Status, error) {
+func (l *fakeLifecycle) Hold(_ context.Context, id int64) (func(), error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stopped = append(l.stopped, id)
-	return Status{State: "stopped"}, l.stopErr
+	if l.onHold != nil {
+		l.onHold()
+	}
+	return func() {}, l.stopErr
 }
 
 type fakeDeviceCacheCleaner struct {
@@ -992,4 +997,38 @@ func withStatus(instance Instance, status string, message *string) Instance {
 
 func stringPtr(value string) *string {
 	return &value
+}
+
+func TestServiceDeleteAndResetFinishAfterCallerIsGone(t *testing.T) {
+	for name, run := range map[string]func(*Service, context.Context, int64) error{"delete": (*Service).Delete, "reset": (*Service).ResetData} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			fs, err := NewFilesystem(dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			repo := newFakeRepository()
+			ctx, cancel := context.WithCancel(context.Background())
+			// The browser disconnects while the instance is being stopped.
+			service := NewService(repo, fs, &fakePortAllocator{next: 7500}, &fakeLifecycle{onHold: cancel})
+			created := mustFakeCreate(t, context.Background(), repo, CreateInput{Key: "GONE0001", Name: "gone", Config: `{}`, GOWAVersion: "latest"})
+			dir, err := fs.Ensure(context.Background(), created.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			session := filepath.Join(dir, "session.db")
+			if err := os.WriteFile(session, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(service, ctx, created.ID); err != nil {
+				t.Fatalf("error = %v", err)
+			}
+			if _, err := os.Stat(session); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("session file still there: %v", err)
+			}
+			if left, _ := os.ReadDir(filepath.Join(dataDir, ".trash")); len(left) != 0 {
+				t.Fatalf("trash still holds %d entries", len(left))
+			}
+		})
+	}
 }

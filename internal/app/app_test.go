@@ -624,30 +624,33 @@ func TestRunWiringFailureClosesDatabaseAndReleasesLock(t *testing.T) {
 }
 
 func TestRunFallsBackToNextAvailablePort(t *testing.T) {
-	busy, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// Only the first port is busy. The real port is chosen by the system, so
+	// other programs on the machine cannot affect the test.
+	var asked []string
+	listen := func(network, address string) (net.Listener, error) {
+		asked = append(asked, address)
+		if address == "127.0.0.1:3000" {
+			return nil, errors.New("address already in use")
+		}
+		return net.Listen(network, "127.0.0.1:0")
 	}
-	defer busy.Close()
-	port := busy.Addr().(*net.TCPAddr).Port
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	var startedPort int
 	started := make(chan struct{})
 	once := sync.Once{}
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- Run(ctx, Options{
-			Config:      config.Config{Port: port, DataDir: t.TempDir()},
+			Config:      config.Config{Port: 3000, DataDir: t.TempDir()},
+			Listen:      listen,
 			Logger:      slog.New(slog.NewTextHandler(discardWriter{}, nil)),
 			AcquireLock: func(context.Context, string) (Releaser, error) { return &fakeLock{events: &[]string{}}, nil },
 			OpenDB:      func(context.Context, string) (Closer, error) { return &fakeDB{events: &[]string{}}, nil },
 			BuildHTTPDeps: func(context.Context, httpDepsOptions) (httpapi.Dependencies, error) {
 				return httpapi.Dependencies{}, nil
 			},
-			OnStarted: func(addr string) {
-				startedPort = parsePortFromAddr(addr)
+			OnStarted: func(string) {
 				once.Do(func() { close(started) })
 			},
 		})
@@ -657,8 +660,8 @@ func TestRunFallsBackToNextAvailablePort(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("server did not start")
 	}
-	if startedPort != port+1 {
-		t.Fatalf("started port = %d, want %d", startedPort, port+1)
+	if !equal(asked, []string{"127.0.0.1:3000", "127.0.0.1:3001"}) {
+		t.Fatalf("ports tried = %v, want 3000 and then 3001", asked)
 	}
 	cancel()
 	if err := <-errCh; err != nil {
@@ -1002,15 +1005,6 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-func parsePortFromAddr(addr string) int {
-	_, portText, _ := net.SplitHostPort(addr)
-	var port int
-	for _, ch := range portText {
-		port = port*10 + int(ch-'0')
-	}
-	return port
 }
 
 func contains(slice []string, want string) bool {

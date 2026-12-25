@@ -151,6 +151,9 @@ func Parse(args []string, getenv func(string) string) (Config, Action, error) {
 			return cfg, action, fmt.Errorf("❌ Unexpected argument: %s\nUse --help to see usage information", arg)
 		}
 	}
+	if action != ActionRun {
+		return cfg, action, nil
+	}
 	var err error
 	cfg.TrustedProxies, err = parseTrustedProxies(trustedProxies)
 	return cfg, action, err
@@ -173,6 +176,10 @@ func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 		prefix, err := netip.ParsePrefix(item)
 		if err != nil {
 			return nil, fmt.Errorf("❌ Invalid trusted proxy: %s. Use IP addresses or CIDR ranges separated by commas.", item)
+		}
+		// Clients are compared by their IPv4 address, so store it that way.
+		if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+			prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
 		}
 		proxies = append(proxies, prefix.Masked())
 	}

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { TARGETS } from './release/build-go'
 
 const script = resolve('install.sh')
 const asset = 'gowa-manager-linux-amd64'
@@ -46,11 +47,12 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
     expect(result.installed).toBe(binary)
   })
 
-  test('uses the names built by the release script', async () => {
-    const build = await readFile('scripts/release/build-go.ts', 'utf8')
-    for (const name of [asset, 'gowa-manager-linux-arm64', 'gowa-manager-macos-amd64', 'gowa-manager-macos-arm64']) {
-      expect(build).toContain(name)
-    }
+  test('uses the names built by the release script', () => {
+    const outfile = (goos: string, goarch: string) => TARGETS.find(t => t.goos === goos && t.goarch === goarch)?.outfile
+    expect(outfile('linux', 'amd64')).toBe(asset)
+    expect(outfile('linux', 'arm64')).toBe('gowa-manager-linux-arm64')
+    expect(outfile('darwin', 'amd64')).toBe('gowa-manager-macos-amd64')
+    expect(outfile('darwin', 'arm64')).toBe('gowa-manager-macos-arm64')
   })
 
   test.each([

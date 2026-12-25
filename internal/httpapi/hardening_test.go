@@ -107,7 +107,10 @@ func TestMaintenanceSettingsRoutes(t *testing.T) {
 	body := `{"autoUpdateEnabled":false,"mediaCleanupEnabled":true,"mediaRetentionDays":7}`
 	assertStatus(t, doJSON(t, handler, http.MethodPut, path, body, bob), http.StatusForbidden)
 	assertBodyFields(t, doJSON(t, handler, http.MethodPut, path, body, admin), map[string]any{"autoUpdateEnabled": false, "mediaRetentionDays": float64(7)})
-	assertStatus(t, doJSON(t, handler, http.MethodPut, path, `{"mediaRetentionDays":-1}`, admin), http.StatusBadRequest)
+	assertStatus(t, doJSON(t, handler, http.MethodPut, path, `{"autoUpdateEnabled":false,"mediaCleanupEnabled":true,"mediaRetentionDays":-1}`, admin), http.StatusBadRequest)
+	for _, body := range []string{`{"autoUpdateEnabled":false,"mediaCleanupEnabled":true,"mediaRetentionDays":null}`, `{"mediaRetentionDays":3}`, `null`} {
+		assertStatus(t, doJSON(t, handler, http.MethodPut, path, body, admin), http.StatusBadRequest)
+	}
 	if got := store.Settings(); got.AutoUpdateEnabled || got.MediaRetentionDays != 7 {
 		t.Fatalf("settings = %+v", got)
 	}

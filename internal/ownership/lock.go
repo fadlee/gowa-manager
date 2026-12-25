@@ -26,7 +26,7 @@ type Lock struct {
 }
 
 func Acquire(dataDir string) (*Lock, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory %q: %w", dataDir, err)
 	}
 	path := filepath.Join(dataDir, ".gowa-manager.lock")
@@ -42,7 +42,7 @@ func Acquire(dataDir string) (*Lock, error) {
 }
 
 func AcquireContext(ctx context.Context, dataDir string) (*Lock, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory %q: %w", dataDir, err)
 	}
 	path := filepath.Join(dataDir, ".gowa-manager.lock")
