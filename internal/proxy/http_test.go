@@ -1264,3 +1264,100 @@ func TestHTTPProxy_JSONResponseRemainsUnchangedWithValidCookie(t *testing.T) {
 		t.Fatalf("response is not valid JSON: %v\nbody: %s", err, body)
 	}
 }
+
+func TestHTTPProxy_BasicAuthSignInAllowsWebSocket(t *testing.T) {
+	upstream := newTestHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "gowa", Value: "1"})
+	}))
+	magicAuth := auth.NewMagicAuthServiceWithSecret("test-secret")
+	inst := newRunningInstance("k", upstreamPort(t, upstream), basicAuthConfig("admin", "s3cret"))
+	srv := newProxyServer(t, magicAuth, nil, inst)
+
+	get := func(user, pass, cookie string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, proxyURL(srv.URL, "k", "/"), nil)
+		if user != "" {
+			req.SetBasicAuth(user, pass)
+		}
+		req.Header.Set("Cookie", cookie)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var issued string
+		for _, c := range resp.Cookies() {
+			if c.Name == "gowa_ws_auth_k" {
+				if !c.HttpOnly || c.Path != "/app/k" || c.SameSite != http.SameSiteLaxMode {
+					t.Fatalf("cookie attributes = %+v", c)
+				}
+				issued = c.Name + "=" + c.Value
+			}
+		}
+		if len(resp.Cookies()) == 0 || resp.Cookies()[0].Name != "gowa" {
+			t.Fatalf("the instance's own cookie is missing: %v", resp.Cookies())
+		}
+		return issued
+	}
+
+	cookie := get("admin", "s3cret", "")
+	if !magicAuth.AllowsWebSocket(cookie, "k", time.Now()) {
+		t.Fatalf("cookie %q does not allow the WebSocket", cookie)
+	}
+	_, token, _ := strings.Cut(cookie, "=")
+	if magicAuth.HasValidCookie(magicAuth.CookieName("k")+"="+token, "k", time.Now()) || magicAuth.ValidateToken(token, "k", time.Now()) {
+		t.Fatal("the WebSocket token is accepted as an admin token")
+	}
+	if again := get("admin", "s3cret", cookie); again != "" {
+		t.Fatalf("a fresh cookie was replaced with %q", again)
+	}
+	if got := get("admin", "wrong", ""); got != "" {
+		t.Fatalf("wrong password got %q", got)
+	}
+	if got := get("", "", ""); got != "" {
+		t.Fatalf("no credentials got %q", got)
+	}
+}
+
+func TestHTTPProxy_SandboxesStoredFiles(t *testing.T) {
+	upstream := newTestHTTPServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("cached") {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header()["Content-Type"] = nil // no sniffing by net/http
+		if ct := r.URL.Query().Get("type"); ct != "" {
+			w.Header().Set("Content-Type", ct)
+		}
+		_, _ = w.Write([]byte("<script>alert(1)</script>"))
+	}))
+	srv := newProxyServer(t, nil, nil, newRunningInstance("k", upstreamPort(t, upstream), "{}"))
+
+	for path, sandboxed := range map[string]bool{
+		"/statics/media/a.html?type=text/html":           true,
+		"/statics/a.svg?type=image/svg%2Bxml":            true,
+		"/statics/a.xml?type=text/xml":                   true,
+		"/statics/a?type=":                               true,
+		"/STATICS/a.html?type=text/html":                 true,
+		"/%2Fstatics/a.html?type=text/html":              true,
+		"/x/%2e%2e/statics/a.html?type=text/html":        true,
+		"/%2e%2e/k/statics/a.html?type=text/html":        true,
+		"/%5Cstatics/a.html?type=text/html":              true,
+		"/statics/a.html?cached":                         true,
+		"/statics/a.pdf?cached":                          false,
+		"/statics/a.pdf?type=application/pdf":            false,
+		"/statics/a.jpg?type=image/jpeg":                 false,
+		"/statics/a.ogg?type=audio/ogg%3B%20codecs=opus": false,
+		"/?type=text/html":                               false,
+		"/assets/statics/a.html?type=text/html":          false,
+	} {
+		resp, err := http.Get(proxyURL(srv.URL, "k", path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Content-Security-Policy") == "sandbox"; got != sandboxed {
+			t.Errorf("%s: sandboxed = %v, want %v", path, got, sandboxed)
+		}
+	}
+}

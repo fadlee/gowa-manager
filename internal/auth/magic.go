@@ -28,6 +28,10 @@ const (
 	cookieTTLSeconds              = 60 * 60
 	cookieRefreshThresholdSeconds = cookieTTLSeconds / 2
 	cookiePrefix                  = "gowa_admin_auth_"
+	wsCookiePrefix                = "gowa_ws_auth_"
+	// wsTokenPrefix keeps a WebSocket token from being accepted as an admin
+	// token: instance keys have no colon.
+	wsTokenPrefix = "ws:"
 )
 
 // magicPayload is the JSON payload encoded inside a magic admin token.
@@ -152,11 +156,15 @@ func (s *MagicAuthService) CreateCookie(instanceKey, token, requestURL string, m
 	if maxAgeSeconds <= 0 {
 		maxAgeSeconds = cookieTTLSeconds
 	}
+	return buildCookie(s.CookieName(instanceKey), instanceKey, token, requestURL, maxAgeSeconds)
+}
+
+func buildCookie(name, instanceKey, token, requestURL string, maxAgeSeconds int) string {
 	secure := ""
 	if isHTTPS(requestURL) {
 		secure = "; Secure"
 	}
-	return s.CookieName(instanceKey) + "=" + url.QueryEscape(token) +
+	return name + "=" + url.QueryEscape(token) +
 		"; Max-Age=" + strconv.Itoa(maxAgeSeconds) +
 		"; Path=/app/" + instanceKey +
 		"; HttpOnly; SameSite=Lax" + secure
@@ -189,11 +197,33 @@ func (s *MagicAuthService) HasValidCookie(cookieHeader, instanceKey string, now 
 func (s *MagicAuthService) ShouldRefreshCookie(cookieHeader, instanceKey string, now time.Time) bool {
 	cookies := parseCookies(cookieHeader)
 	payload, ok := s.parseValidToken(cookies[s.CookieName(instanceKey)], instanceKey, now)
-	if !ok {
-		return false
+	return ok && expiresSoon(payload, now)
+}
+
+func expiresSoon(payload magicPayload, now time.Time) bool {
+	return payload.Exp-now.UnixMilli() <= int64(cookieRefreshThresholdSeconds)*1000
+}
+
+// RenewWebSocketCookie returns a Set-Cookie header value that lets the browser
+// open the instance's WebSocket, or "" when the request already carries one
+// that is valid for a while. Issue it only to a caller that has shown the
+// instance's credentials: a browser cannot send those with a WebSocket. It
+// grants nothing else; in particular it is not an admin cookie.
+func (s *MagicAuthService) RenewWebSocketCookie(cookieHeader, instanceKey, requestURL string, now time.Time) string {
+	name := wsCookiePrefix + instanceKey
+	payload, ok := s.parseValidToken(parseCookies(cookieHeader)[name], wsTokenPrefix+instanceKey, now)
+	if ok && !expiresSoon(payload, now) {
+		return ""
 	}
-	remainingMs := payload.Exp - now.UnixMilli()
-	return remainingMs <= int64(cookieRefreshThresholdSeconds)*1000
+	token, _ := s.CreateCookieToken(wsTokenPrefix+instanceKey, now)
+	return buildCookie(name, instanceKey, token, requestURL, cookieTTLSeconds)
+}
+
+// AllowsWebSocket reports whether the cookies let the caller use the
+// instance's WebSocket: a WebSocket cookie or the magic admin cookie.
+func (s *MagicAuthService) AllowsWebSocket(cookieHeader, instanceKey string, now time.Time) bool {
+	return s.HasValidCookie(cookieHeader, instanceKey, now) ||
+		s.ValidateToken(parseCookies(cookieHeader)[wsCookiePrefix+instanceKey], wsTokenPrefix+instanceKey, now)
 }
 
 // parseCookies parses a Cookie request header into a map. It splits on

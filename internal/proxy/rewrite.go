@@ -2,11 +2,14 @@ package proxy
 
 import (
 	"bytes"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -192,6 +195,68 @@ func GetInstanceBasicAuthCredentials(instance instances.Instance) (username stri
 		return "", "", false
 	}
 	return first.Username, first.Password, true
+}
+
+// isInstanceBasicAuth reports whether authorization holds one of the Basic
+// Auth pairs in the instance config.
+func isInstanceBasicAuth(instance instances.Instance, authorization string) bool {
+	if authorization == "" {
+		return false
+	}
+	username, password, ok := (&http.Request{Header: http.Header{"Authorization": {authorization}}}).BasicAuth()
+	if !ok {
+		return false
+	}
+	for _, pair := range instances.ParseConfig(instance.Config).Flags.BasicAuth {
+		sameName := subtle.ConstantTimeCompare([]byte(pair.Username), []byte(username))
+		samePassword := subtle.ConstantTimeCompare([]byte(pair.Password), []byte(password))
+		if pair.Password != "" && sameName&samePassword == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// isolateStoredFile protects the manager from files in GOWA's /statics
+// folder, which holds media received from anyone on WhatsApp. Instances share
+// the manager's origin, so a script in such a file could use the manager API as
+// the signed-in user. A type that can hold scripts is shown sandboxed: without
+// scripts, and with an origin of its own. Types that cannot are left alone,
+// because browsers do not show sandboxed PDFs.
+func isolateStoredFile(resp *http.Response, requestPath string) {
+	// Clean the path like GOWA's server does, so that an encoded "//" or ".."
+	// cannot hide the folder.
+	_, subPath := splitProxyPath(path.Clean("/" + strings.ReplaceAll(requestPath, `\`, "/")))
+	folder, _, _ := strings.Cut(strings.TrimPrefix(subPath, "/"), "/")
+	if !strings.EqualFold(folder, "statics") { // GOWA's routes ignore case
+		return
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if contentType == "" && resp.StatusCode == http.StatusNotModified {
+		// The headers of a 304 replace those of the cached file.
+		contentType = mime.TypeByExtension(path.Ext(requestPath))
+	}
+	resp.Header.Set("X-Content-Type-Options", "nosniff")
+	if !isInertContentType(contentType) {
+		resp.Header.Add("Content-Security-Policy", "sandbox")
+	}
+}
+
+// isInertContentType reports whether browsers never run scripts from content
+// of this type. Unknown types count as unsafe.
+func isInertContentType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	switch mediaType {
+	case "application/pdf", "application/json", "application/octet-stream", "application/zip", "text/plain":
+		return true
+	case "image/svg+xml":
+		return false
+	}
+	kind, _, _ := strings.Cut(mediaType, "/")
+	return kind == "image" || kind == "video" || kind == "audio"
 }
 
 // isHTMLContentType reports whether the given Content-Type indicates an
