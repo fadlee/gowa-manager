@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/fadlee/gowa-manager/internal/httpapi"
@@ -46,6 +47,9 @@ type ReconcilerOptions struct {
 	Starter     InstanceStarter
 	Logger      *slog.Logger
 	Concurrency int
+	// OnFailed, if non-nil, is told about each instance that could not be
+	// started.
+	OnFailed func(id int64)
 	// Readiness, if non-nil, is flipped to ready once Reconcile finishes
 	// (success, partial failure, or cancellation). This lets /api/ready
 	// report readiness after startup reconciliation completes.
@@ -61,6 +65,7 @@ type Reconciler struct {
 	starter     InstanceStarter
 	logger      *slog.Logger
 	concurrency int
+	onFailed    func(id int64)
 	readiness   *httpapi.AtomicReadiness
 }
 
@@ -80,6 +85,7 @@ func NewReconciler(opts ReconcilerOptions) *Reconciler {
 		starter:     opts.Starter,
 		logger:      logger,
 		concurrency: concurrency,
+		onFailed:    opts.OnFailed,
 		readiness:   opts.Readiness,
 	}
 }
@@ -134,11 +140,14 @@ loop:
 		go func() {
 			defer func() { <-sem; done <- struct{}{} }()
 			if err := r.starter.Start(ctx, item.ID); err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || errors.Is(err, instances.ErrShuttingDown) {
 					r.logger.Info("reconcile: start cancelled", "id", item.ID, "error", err)
 					return
 				}
 				r.logger.Error("reconcile: failed to restart instance", "id", item.ID, "name", item.Name, "error", err)
+				if r.onFailed != nil {
+					r.onFailed(item.ID)
+				}
 				return
 			}
 			r.logger.Info("reconcile: restarted instance", "id", item.ID, "name", item.Name)

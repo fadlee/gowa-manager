@@ -54,6 +54,7 @@ The instance list stays on the left, and the selected instance opens on the righ
 - **One port for everything:** each instance is reachable at `/app/<instance-key>/`. You do not need to open extra ports.
 - **Monitoring:** live status, connected WhatsApp devices, CPU and memory use, logs, and a read-only file browser per instance.
 - **Auto-restart:** an instance that crashes is started again (up to 5 tries, with growing pauses), and instances that were running come back after the manager restarts.
+- **Notifications:** get a message on Telegram or a webhook when an instance crashes or WhatsApp logs out ([setup](docs/NOTIFICATIONS.md)).
 - **Users and API keys:** several users, a superadmin role, and per-user API keys for scripts.
 
 ### Keyboard shortcuts
@@ -211,6 +212,7 @@ Read the [release notes](https://github.com/fadlee/gowa-manager/releases) before
 
 - [Authentication, users, and API keys](docs/AUTHENTICATION.md)
 - [API reference](docs/API.md)
+- [Notifications](docs/NOTIFICATIONS.md)
 - [Operations runbook](docs/GO_BACKEND_OPERATIONS.md): Linux service, Docker, Windows, monitoring, backups, troubleshooting
 - [GOWA version management](docs/VERSION_MANAGEMENT.md)
 - [Development and contributing](docs/DEVELOPMENT.md)

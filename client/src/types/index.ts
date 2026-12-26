@@ -240,6 +240,36 @@ export interface MaintenanceSettings {
   mediaRetentionDays: number;
 }
 
+export type NotificationChannel = 'telegram' | 'webhook';
+
+export interface NotificationEvents {
+  crash: boolean;
+  down: boolean;
+  logout: boolean;
+  recovery: boolean;
+}
+
+export interface NotificationDelivery {
+  at: string;
+  ok: boolean;
+  error?: string;
+}
+
+/** The server never returns the bot token or webhook URL, only a hint. */
+export interface NotificationSettings {
+  telegram: { enabled: boolean; chatId: string; botTokenHint: string };
+  webhook: { enabled: boolean; urlHint: string };
+  events: NotificationEvents;
+  lastDelivery: Partial<Record<NotificationChannel, NotificationDelivery>>;
+}
+
+/** Leave botToken and url out to keep the saved ones; '' removes them. */
+export interface NotificationSettingsUpdate {
+  telegram: { enabled: boolean; chatId: string; botToken?: string };
+  webhook: { enabled: boolean; url?: string };
+  events: NotificationEvents;
+}
+
 // Resource analytics
 export interface AnalyticsSettings {
   enabled: boolean;

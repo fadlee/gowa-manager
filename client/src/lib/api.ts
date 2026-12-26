@@ -21,6 +21,10 @@ import type {
   AppVersionResponse,
   AnalyticsSettings,
   MaintenanceSettings,
+  NotificationChannel,
+  NotificationDelivery,
+  NotificationSettings,
+  NotificationSettingsUpdate,
   ResourceHistory,
   ResourceRange,
 } from '../types';
@@ -248,6 +252,23 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify(settings),
     });
+  }
+
+  // Notifications about crashes and WhatsApp logouts
+  async getNotificationSettings(): Promise<NotificationSettings> {
+    return this.request<NotificationSettings>('/system/notifications/settings');
+  }
+
+  async updateNotificationSettings(settings: NotificationSettingsUpdate): Promise<NotificationSettings> {
+    return this.request<NotificationSettings>('/system/notifications/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    });
+  }
+
+  async sendTestNotification(): Promise<Partial<Record<NotificationChannel, NotificationDelivery>>> {
+    const { results } = await this.request<{ results: Partial<Record<NotificationChannel, NotificationDelivery>> }>('/system/notifications/test', { method: 'POST' });
+    return results;
   }
 
   // Resource analytics settings

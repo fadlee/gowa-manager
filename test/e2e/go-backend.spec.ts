@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test, expect, type Page, type Expect } from '@playwright/test';
 import {
   startGoBackend,
@@ -520,6 +522,62 @@ test.describe('Go backend E2E', () => {
     await page.reload();
     await expect(autoUpdate).not.toBeChecked();
     await expect(form.getByLabel('Keep media for')).toHaveValue('7');
+  });
+
+  test('a crash is reported to the webhook', async ({ page }) => {
+    const received: Array<{ event: string; reason?: string; instance?: { name: string } }> = [];
+    const hook = createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        received.push(JSON.parse(body));
+        res.end();
+      });
+    });
+    await new Promise<void>((resolve) => hook.listen(0, '127.0.0.1', resolve));
+    const instance = await seedInstance(client, { name: 'crash-notice' });
+    try {
+      await login(page);
+      await page.goto(`${baseURL}/settings`);
+      const form = page.getByRole('form', { name: 'Notifications' });
+      await form.getByRole('switch', { name: 'Send to a webhook' }).click();
+      await form.getByLabel('Webhook URL').fill(`http://127.0.0.1:${(hook.address() as AddressInfo).port}/secret-path`);
+      await form.getByRole('button', { name: 'Save' }).click();
+      await expect(form.getByLabel('Webhook URL')).toHaveAttribute('placeholder', /^Saved \(http:\/\/127\.0\.0\.1:\d+\/…\)$/);
+      await form.getByRole('button', { name: 'Send test message' }).click();
+      await expect(form.getByText('Webhook: last message sent')).toBeVisible();
+      expect(received.map((m) => m.event)).toEqual(['test']);
+
+      // A change made elsewhere shows up in a form without edits.
+      const recovery = form.getByRole('switch').last();
+      const status = await page.evaluate(async () => {
+        const url = '/api/system/notifications/settings';
+        const { telegram, webhook, events } = await (await fetch(url)).json();
+        const body = { telegram: { enabled: telegram.enabled, chatId: telegram.chatId }, webhook: { enabled: webhook.enabled }, events: { ...events, recovery: false } };
+        return (await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
+      });
+      expect(status).toBe(200);
+      await form.getByRole('button', { name: 'Send test message' }).click();
+      await expect(recovery).not.toBeChecked();
+      await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(received.splice(1).map((m) => m.event)).toEqual(['test']);
+
+      await client.startInstance(instance.id);
+      const running = await waitForInstanceStatus(client, instance.id, 'running', 20_000);
+      process.kill(running.pid!, 'SIGKILL');
+      await expect.poll(() => received.length, { timeout: 10_000 }).toBe(2);
+      expect(received[1]).toMatchObject({ event: 'instance.crashed', instance: { name: 'crash-notice' } });
+
+      // Off again, and the saved URL is gone.
+      await form.getByRole('switch', { name: 'Send to a webhook' }).click();
+      await form.getByRole('button', { name: 'Remove it' }).click();
+      await form.getByRole('button', { name: 'Save' }).click();
+      await expect(form.getByLabel('Webhook URL')).toHaveCount(0);
+    } finally {
+      await client.stopInstance(instance.id);
+      await client.deleteInstance(instance.id);
+      hook.close();
+    }
   });
 
   for (const storage of ['available', 'blocked']) test(`a page that cannot be loaded offers a reload instead of looping (storage ${storage})`, async ({ page }) => {

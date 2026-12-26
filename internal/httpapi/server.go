@@ -47,6 +47,8 @@ type Dependencies struct {
 	TrustedProxies []netip.Prefix
 	// Maintenance backs the settings of the scheduled jobs. Optional.
 	Maintenance MaintenanceSettings
+	// Notifications backs the notification settings. Optional.
+	Notifications Notifications
 	// Analytics backs resource usage history and its settings. Optional.
 	Analytics AnalyticsService
 	// InstanceDirResolver resolves an instance ID to its on-disk directory.
@@ -104,6 +106,9 @@ func New(deps Dependencies) http.Handler {
 	}
 	if deps.Maintenance != nil {
 		registerMaintenanceRoutes(protectedMux, deps.Maintenance)
+	}
+	if deps.Notifications != nil {
+		registerNotificationRoutes(protectedMux, deps.Notifications)
 	}
 	if deps.Metrics != nil && deps.Metrics.Enabled() {
 		protectedMux.HandleFunc("/metrics", deps.Metrics.Handler())
