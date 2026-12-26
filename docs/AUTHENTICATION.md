@@ -92,6 +92,8 @@ The manager signs one-click admin links to instance UIs with a secret. Set it wi
 
 Instances are served at `/app/<instance-key>/...`. These proxy paths do **not** need a manager login, so external clients and webhooks can call GOWA directly. Protection is the job of each instance's own GOWA Basic Auth (`basicAuth` in the instance settings). If the manager is reachable by untrusted clients, set it on every instance.
 
-Browsers cannot send an `Authorization` header when they open a WebSocket. To keep the GOWA multi-device page working, the WebSocket proxy adds the instance's first Basic Auth pair when the request has no `Authorization` header. This means anyone who can reach an instance's WebSocket URL can use that connection without the GOWA credentials.
+Browsers cannot send an `Authorization` header when they open a WebSocket. To keep the GOWA multi-device page working, the WebSocket proxy adds the instance's first Basic Auth pair for browsers that are signed in to the instance, either through an admin link or with one of its Basic Auth pairs. The proxy recognizes them by a cookie that is valid for one hour and renewed while the page is used. Other clients must send the `Authorization` header themselves.
+
+Files in an instance's `/statics` folder, such as received media, share the manager's address. The proxy sandboxes the types that can contain scripts, such as HTML and SVG, so they cannot use your manager login.
 
 The manager removes its own session cookie from requests it forwards, so an instance never sees a manager session. An `Authorization` header is forwarded as it is: send the instance's own credentials to `/app/...`, not your manager password or API key.

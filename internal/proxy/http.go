@@ -120,6 +120,8 @@ func (p *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	requestHost := r.Host
 	requestScheme := managerScheme(r)
 	cookieHeader := r.Header.Get("Cookie")
+	authorization := r.Header.Get("Authorization")
+	path := r.URL.Path
 
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
@@ -144,6 +146,8 @@ func (p *HTTPProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				instance:      instance,
 				managerOrigin: requestScheme + "://" + requestHost,
 				cookieHeader:  cookieHeader,
+				authorization: authorization,
+				path:          path,
 				magicAuth:     p.magicAuth,
 			}
 			return modifyProxyResponse(resp, ctx)
@@ -175,6 +179,8 @@ type modifyResponseContext struct {
 	instance      instances.Instance
 	managerOrigin string
 	cookieHeader  string
+	authorization string // sent by the client, not injected
+	path          string
 	magicAuth     *auth.MagicAuthService
 }
 
@@ -185,6 +191,9 @@ type modifyResponseContext struct {
 //   - JSON response bodies have absolute URLs of the instance itself
 //     converted to relative paths (binary content is left untouched and
 //     streams through without buffering);
+//   - a client that signed in with the instance's Basic Auth gets a cookie
+//     for the WebSocket, where browsers cannot send those credentials;
+//   - stored files that could run scripts are sandboxed;
 //   - HTML responses carrying a valid magic admin cookie for the
 //     instance get a bootstrap script that initializes GOWA UI's
 //     localStorage connection state so new GOWA UI releases open
@@ -203,6 +212,14 @@ func modifyProxyResponse(resp *http.Response, ctx modifyResponseContext) error {
 		}
 		resp.Header["Set-Cookie"] = rewritten
 	}
+
+	if ctx.magicAuth != nil && resp.StatusCode != http.StatusUnauthorized && isInstanceBasicAuth(ctx.instance, ctx.authorization) {
+		if cookie := ctx.magicAuth.RenewWebSocketCookie(ctx.cookieHeader, ctx.instanceKey, ctx.managerOrigin, time.Now()); cookie != "" {
+			resp.Header.Add("Set-Cookie", cookie)
+		}
+	}
+
+	isolateStoredFile(resp, ctx.path)
 
 	ct := resp.Header.Get("Content-Type")
 

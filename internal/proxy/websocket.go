@@ -17,9 +17,9 @@
 //     (CloseAllForInstance) can tear it down.
 //   - Only a safe allowlist of headers is forwarded to the upstream;
 //     Sec-WebSocket-Protocol is forwarded as subprotocols.
-//   - When the client supplies no Authorization header, the instance's
-//     Basic Auth is injected (matching the Bun default behaviour where
-//     PROXY_WS_INJECT_INSTANCE_AUTH is not "false").
+//   - Browsers cannot send an Authorization header with a WebSocket. When
+//     there is none, the instance's Basic Auth is injected, but only for a
+//     caller whose cookie shows it is signed in to the instance.
 //
 // Message size limit: the default read limit for the copy loops is
 // DefaultWSReadLimit (1 MiB). The coder/websocket library's own default
@@ -151,7 +151,7 @@ func (b *WSBridge) ServeWS(w http.ResponseWriter, r *http.Request) {
 	upstreamURL.Scheme = "ws"
 
 	// Prepare forwarded headers and inject instance auth when needed.
-	upstreamHeaders := prepareWSHeaders(r.Header, target.Instance, b.injectAuth)
+	upstreamHeaders := prepareWSHeaders(r.Header, target.Instance, b.injectAuth && b.signedIn(r, instanceKey))
 	RewriteBrowserSource(upstreamHeaders, r.Host, target.URL.Host)
 
 	// Dial upstream before accepting the client, so a refused upstream
@@ -203,6 +203,12 @@ func (b *WSBridge) ServeWS(w http.ResponseWriter, r *http.Request) {
 	if b.registry != nil {
 		b.registry.Delete(connID)
 	}
+}
+
+// signedIn reports whether the request carries a cookie that allows using the
+// instance's WebSocket with the instance's credentials.
+func (b *WSBridge) signedIn(r *http.Request, instanceKey string) bool {
+	return b.magicAuth != nil && b.magicAuth.AllowsWebSocket(r.Header.Get("Cookie"), instanceKey, time.Now())
 }
 
 // relayHandshakeFailure answers a client whose upstream handshake failed.

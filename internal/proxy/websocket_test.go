@@ -702,20 +702,37 @@ func TestWebSocket_AuthInjection(t *testing.T) {
 	upstream := newTestHTTPServer(t, handler)
 	port := upstreamPort(t, upstream)
 	inst := newRunningInstance("k", port, basicAuthConfig("admin", "s3cret"))
-	srv, _, registry := newWSBridgeServer(t, nil, inst)
+	magicAuth := auth.NewMagicAuthServiceWithSecret("test-secret")
+	srv, _, registry := newWSBridgeServer(t, magicAuth, inst)
 
-	c := dialBridge(t, srv.URL, "k", "/ws", nil)
-	defer c.Close(websocket.StatusNormalClosure, "")
-
-	_, _ = wsRoundTrip(t, c, websocket.MessageText, []byte("hi"))
-
-	got := seenAuth.Load()
-	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:s3cret"))
-	if got != want {
-		t.Fatalf("upstream Authorization = %v, want %v", got, want)
+	now := time.Now()
+	injected := "Basic " + base64.StdEncoding.EncodeToString([]byte("admin:s3cret"))
+	adminCookie := func(key string, at time.Time) string {
+		token, _ := magicAuth.CreateCookieToken(key, at)
+		return magicAuth.CookieName("k") + "=" + token
 	}
-
-	c.Close(websocket.StatusNormalClosure, "done")
+	wsCookie := func(key string, at time.Time) string {
+		cookie, _, _ := strings.Cut(magicAuth.RenewWebSocketCookie("", key, "http://manager", at), ";")
+		return cookie
+	}
+	for name, tc := range map[string]struct{ cookie, want string }{
+		"no cookie":                 {"", ""},
+		"admin link":                {adminCookie("k", now), injected},
+		"signed in with Basic Auth": {wsCookie("k", now), injected},
+		"expired admin link":        {adminCookie("k", now.Add(-2*time.Hour)), ""},
+		"expired sign-in":           {wsCookie("k", now.Add(-2*time.Hour)), ""},
+		"other instance":            {wsCookie("other", now), ""},
+		"forged":                    {magicAuth.CookieName("k") + "=a.b", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := dialBridge(t, srv.URL, "k", "/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {tc.cookie}}})
+			defer c.Close(websocket.StatusNormalClosure, "")
+			_, _ = wsRoundTrip(t, c, websocket.MessageText, []byte("hi"))
+			if got := seenAuth.Load(); got != tc.want {
+				t.Fatalf("upstream Authorization = %v, want %q", got, tc.want)
+			}
+		})
+	}
 	waitRegistryZero(t, registry, 3*time.Second)
 }
 
