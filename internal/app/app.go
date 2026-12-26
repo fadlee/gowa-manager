@@ -25,6 +25,7 @@ import (
 	"github.com/fadlee/gowa-manager/internal/instances"
 	"github.com/fadlee/gowa-manager/internal/maintenance"
 	"github.com/fadlee/gowa-manager/internal/monitoring"
+	"github.com/fadlee/gowa-manager/internal/notify"
 	"github.com/fadlee/gowa-manager/internal/observability"
 	"github.com/fadlee/gowa-manager/internal/ownership"
 	"github.com/fadlee/gowa-manager/internal/proxy"
@@ -407,7 +408,8 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 	versionInstaller := versions.NewInstaller(opts.DataDir, releases, nil)
 	lifecycleCallbacks := &appLifecycleCallbacks{repo: repo, cache: deviceClient, monitor: processMonitor}
 	processSupervisor := supervisor.New(supervisor.SupervisorConfig{StatusCallback: lifecycleCallbacks.PersistSupervisorStatus, ExitCallback: lifecycleCallbacks.PersistSupervisorExit})
-	lifecycle := instances.NewLifecycleService(instances.LifecycleOptions{Repository: repo, Filesystem: filesystem, PortAllocator: portAllocator, PortChecker: appPortChecker{}, VersionResolver: appVersionResolver{service: versionService}, Supervisor: processSupervisor, DeviceCache: deviceClient, Monitor: processMonitor, Logs: logStore, Logger: opts.Logger})
+	var notifications *notify.Service // set below, before any instance starts
+	lifecycle := instances.NewLifecycleService(instances.LifecycleOptions{OnCrash: func(id int64, restarting bool) { notifications.InstanceCrashed(id, restarting) }, Repository: repo, Filesystem: filesystem, PortAllocator: portAllocator, PortChecker: appPortChecker{}, VersionResolver: appVersionResolver{service: versionService}, Supervisor: processSupervisor, DeviceCache: deviceClient, Monitor: processMonitor, Logs: logStore, Logger: opts.Logger})
 	versionService.InUse = versionsInUse(repo, versionService, lifecycle)
 	// The supervisor is built before the lifecycle service, so its callbacks
 	// are bound now: exit handling needs the lifecycle's log store and logger.
@@ -419,6 +421,17 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 	resourceAnalytics, err := analytics.New(ctx, analytics.Options{DB: opts.DB.SQL, Source: analyticsSource{repo: repo, lifecycle: lifecycle}, Logger: opts.Logger})
 	if err != nil {
 		return httpapi.Dependencies{}, fmt.Errorf("initialize analytics: %w", err)
+	}
+
+	notifications, err = notify.New(ctx, notify.Options{DB: opts.DB.SQL, Instances: repo, Devices: deviceClient, Logger: opts.Logger, RunningPID: func(ctx context.Context, id int64) (int, bool) {
+		status, err := lifecycle.Status(ctx, id)
+		if err != nil || status.Status != "running" || status.PID == nil {
+			return 0, false
+		}
+		return *status.PID, true
+	}})
+	if err != nil {
+		return httpapi.Dependencies{}, fmt.Errorf("initialize notifications: %w", err)
 	}
 
 	maintenanceSettings, err := maintenance.NewStore(ctx, opts.DB.SQL, opts.Logger)
@@ -485,6 +498,7 @@ func buildHTTPDeps(ctx context.Context, opts httpDepsOptions) (httpapi.Dependenc
 		Users:               userService,
 		TrustedProxies:      opts.TrustedProxies,
 		Maintenance:         maintenanceSettings,
+		Notifications:       notifications,
 		HTTPProxy:           proxy.NewHTTPProxy(targetResolver, magicAuth, nil),
 		WSBridge:            proxy.NewWSBridge(targetResolver, magicAuth, proxy.NewRegistry()),
 		MagicAuth:           magicAuth,
@@ -672,6 +686,7 @@ type defaultSchedulers struct {
 	cleanupRunner *scheduler.Runner
 	autoUpdate    *scheduler.AutoUpdate
 	analytics     *analytics.Service
+	notifications *notify.Service
 	interval      time.Duration
 	startCtx      context.Context
 	mu            sync.Mutex
@@ -692,6 +707,9 @@ func (d *defaultSchedulers) Start(ctx context.Context) error {
 	if d.analytics != nil {
 		d.analytics.Start(ctx)
 	}
+	if d.notifications != nil {
+		d.notifications.Start(ctx)
+	}
 	d.started = true
 	return nil
 }
@@ -709,6 +727,9 @@ func (d *defaultSchedulers) Stop() {
 	}
 	if d.analytics != nil {
 		d.analytics.Stop()
+	}
+	if d.notifications != nil {
+		d.notifications.Stop()
 	}
 }
 
@@ -777,11 +798,13 @@ func buildDefaultSchedulers(interval time.Duration) func(context.Context, httpap
 		}
 
 		resourceAnalytics, _ := deps.Analytics.(*analytics.Service)
+		notifications, _ := deps.Notifications.(*notify.Service)
 
 		return &defaultSchedulers{
 			cleanupRunner: cleanupRunner,
 			autoUpdate:    autoUpdate,
 			analytics:     resourceAnalytics,
+			notifications: notifications,
 			interval:      interval,
 		}, nil
 	}
@@ -887,7 +910,12 @@ func runReconciliation(ctx context.Context, deps httpapi.Dependencies, logger *s
 		// NOT flip it here — readiness may be nil in that path.
 		return
 	}
+	var onFailed func(int64)
+	if notifications, ok := deps.Notifications.(*notify.Service); ok {
+		onFailed = func(id int64) { notifications.InstanceCrashed(id, false) }
+	}
 	r := NewReconciler(ReconcilerOptions{
+		OnFailed:    onFailed,
 		Lister:      depsLister{svc: deps.Instances},
 		Starter:     depsStarter{svc: deps.InstanceLifecycle},
 		Logger:      logger,

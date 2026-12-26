@@ -688,3 +688,14 @@ func (m *fakeLifecycleMonitor) Resources(ctx context.Context, instanceID int64, 
 }
 
 func (m *fakeLifecycleMonitor) Clear(instanceID int64) { m.cleared = append(m.cleared, instanceID) }
+
+func TestLastErrorOutputSkipsBannerLines(t *testing.T) {
+	lc, deps := newTestLifecycle(t)
+	lc.logs = instancelogs.NewStore(100)
+	for _, line := range []string{"│ http://127.0.0.1:8000 │", "└──────────┘", "  "} {
+		lc.logs.Append(1, instancelogs.StreamStdout, line, deps.now())
+	}
+	if got := lc.lastErrorOutput(1); got != "│ http://127.0.0.1:8000 │" {
+		t.Fatalf("lastErrorOutput() = %q", got)
+	}
+}

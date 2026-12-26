@@ -339,3 +339,49 @@ func TestShutdownGateWaitsForLaunchInProgress(t *testing.T) {
 	launched()
 	<-drained
 }
+
+func TestLifecycleReportsCrashes(t *testing.T) {
+	lc, deps := newTestLifecycle(t)
+	lc.crashes.delays = []time.Duration{time.Millisecond}
+	calls := make(chan bool, 10)
+	lc.onCrash = func(id int64, restarting bool) {
+		if id != 1 || deps.repo.status(1) != "failed" {
+			t.Errorf("instance %d has status %q", id, deps.repo.status(1))
+		}
+		calls <- restarting
+	}
+	expect := func(want bool) {
+		t.Helper()
+		select {
+		case got := <-calls:
+			if got != want {
+				t.Fatalf("restarting = %v, want %v", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the crash was not reported")
+		}
+	}
+	deps.repo.instances[1] = testInstance(1, "stopped", 3000)
+	if _, err := lc.Start(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	deps.crash(lc, 1)
+	expect(true)
+	eventually(t, "the restart is registered", func() bool {
+		lc.crashes.mu.Lock()
+		defer lc.crashes.mu.Unlock()
+		return deps.repo.status(1) == "running" && lc.crashes.runs[1].timer == nil
+	})
+	deps.crash(lc, 1)
+	expect(false)
+
+	if _, err := lc.Start(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lc.Stop(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatal("a start and stop by the user was reported as a crash")
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fadlee/gowa-manager/internal/maintenance"
+	"github.com/fadlee/gowa-manager/internal/notify"
 	"github.com/fadlee/gowa-manager/internal/observability"
 	"github.com/fadlee/gowa-manager/internal/testutil"
 	"github.com/fadlee/gowa-manager/internal/users"
@@ -129,5 +130,46 @@ func TestJSONBodyIsLimited(t *testing.T) {
 	}
 	if err := decodeJSON(httptest.NewRequest(http.MethodPost, "/", body), &dest); err == nil {
 		t.Fatal("decodeJSON accepted an oversized body")
+	}
+}
+
+func TestNotificationSettingsRoutes(t *testing.T) {
+	svc := newTestUsers(t, "admin", "password123")
+	if _, err := svc.Create(context.Background(), "bob", "password123", users.RoleUser); err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan string, 1)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received <- r.URL.Path }))
+	t.Cleanup(hook.Close)
+	db, _ := testutil.TempDB(t)
+	service, err := notify.New(context.Background(), notify.Options{DB: db.SQL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(Dependencies{Users: svc, Notifications: service})
+	const path, testPath = "/api/system/notifications/settings", "/api/system/notifications/test"
+	admin := withHeader("Authorization", authHeader("admin", "password123"))
+	bob := withHeader("Authorization", authHeader("bob", "password123"))
+
+	const events = `"events":{"crash":true,"down":true,"logout":false,"recovery":true}`
+	body := `{"telegram":{"enabled":false,"chatId":""},"webhook":{"enabled":true,"url":"` + hook.URL + `/SECRET"},` + events + `}`
+	for _, route := range [][2]string{{http.MethodGet, path}, {http.MethodPut, path}, {http.MethodPost, testPath}} {
+		assertStatus(t, doJSON(t, handler, route[0], route[1], body), http.StatusUnauthorized)
+		assertStatus(t, doJSON(t, handler, route[0], route[1], body, bob), http.StatusForbidden)
+	}
+	assertStatus(t, doJSON(t, handler, http.MethodPost, testPath, "", admin), http.StatusBadRequest) // no channel is on
+	for _, bad := range []string{`{}`, `null`, `{"telegram":{"enabled":true,"chatId":""},"webhook":{"enabled":false},` + events + `}`, strings.Replace(body, `"crash":true`, `"crash":null`, 1)} {
+		assertStatus(t, doJSON(t, handler, http.MethodPut, path, bad, admin), http.StatusBadRequest)
+	}
+	for _, rec := range []*httptest.ResponseRecorder{doJSON(t, handler, http.MethodPut, path, body, admin), doJSON(t, handler, http.MethodGet, path, "", admin)} {
+		assertStatus(t, rec, http.StatusOK)
+		if got := rec.Body.String(); strings.Contains(got, "SECRET") || !strings.Contains(got, `"logout":false`) || !strings.Contains(got, hook.URL+"/…") {
+			t.Fatalf("body = %s", got)
+		}
+	}
+	rec := doJSON(t, handler, http.MethodPost, testPath, "", admin)
+	assertStatus(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), `"webhook":{`) || !strings.Contains(rec.Body.String(), `"ok":true`) || <-received != "/SECRET" {
+		t.Fatalf("body = %s", rec.Body.String())
 	}
 }

@@ -77,6 +77,7 @@ internal/
 ├── users/             # Users, sessions, API keys, setup flow
 ├── instances/         # Instance model, config, lifecycle
 ├── maintenance/       # Settings of the scheduled jobs
+├── notify/            # Telegram and webhook notifications
 ├── supervisor/        # GOWA process management
 ├── versions/          # GOWA version download and storage
 ├── proxy/             # /app/{key} HTTP and WebSocket proxy

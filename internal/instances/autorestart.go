@@ -143,10 +143,16 @@ func (s *LifecycleService) restartAfterCrash(id int64) {
 		return
 	}
 	delay, attempt, ok := s.crashes.retry(id, func() { s.restartAfterCrash(id) })
-	s.logRestartPlan(id, delay, attempt, ok)
+	s.announceRestartPlan(id, delay, attempt, ok)
 }
 
-func (s *LifecycleService) logRestartPlan(id int64, delay time.Duration, attempt int, ok bool) {
+func (s *LifecycleService) announceRestartPlan(id int64, delay time.Duration, attempt int, ok bool) {
+	if s.gate.closing() {
+		return // the next manager start continues
+	}
+	if s.onCrash != nil {
+		s.onCrash(id, ok)
+	}
 	if s.logger == nil {
 		return
 	}

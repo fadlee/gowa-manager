@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/fadlee/gowa-manager/internal/instancelogs"
 	"github.com/fadlee/gowa-manager/internal/monitoring"
@@ -52,10 +53,13 @@ type LifecycleOptions struct {
 	DeviceCache     DeviceCacheCleaner
 	Monitor         ProcessMonitor
 	Logs            *instancelogs.Store
-	Logger          *slog.Logger
-	MonitorTimeout  time.Duration
-	Now             func() time.Time
-	Sleep           func(context.Context, time.Duration) error
+	// OnCrash is told about each crash, and whether an automatic restart
+	// follows. It must not block. Optional.
+	OnCrash        func(id int64, restarting bool)
+	Logger         *slog.Logger
+	MonitorTimeout time.Duration
+	Now            func() time.Time
+	Sleep          func(context.Context, time.Duration) error
 }
 
 type LifecycleStatus struct {
@@ -82,6 +86,7 @@ type LifecycleService struct {
 	cache          DeviceCacheCleaner
 	monitor        ProcessMonitor
 	logs           *instancelogs.Store
+	onCrash        func(id int64, restarting bool)
 	logger         *slog.Logger
 	monitorTimeout time.Duration
 	now            func() time.Time
@@ -132,7 +137,7 @@ func NewLifecycleService(opts LifecycleOptions) *LifecycleService {
 	if monitorTimeout <= 0 {
 		monitorTimeout = 200 * time.Millisecond
 	}
-	return &LifecycleService{repo: opts.Repository, fs: opts.Filesystem, ports: opts.PortAllocator, checker: opts.PortChecker, versions: opts.VersionResolver, supervisor: opts.Supervisor, cache: opts.DeviceCache, monitor: opts.Monitor, logs: opts.Logs, logger: opts.Logger, monitorTimeout: monitorTimeout, now: now, sleep: sleep, startMu: make(map[int64]*startLock), logWriters: make(map[int64]logWriterPair), runningVersions: make(map[int64]string), gate: newShutdownGate(), crashes: newCrashTracker()}
+	return &LifecycleService{repo: opts.Repository, fs: opts.Filesystem, ports: opts.PortAllocator, checker: opts.PortChecker, versions: opts.VersionResolver, supervisor: opts.Supervisor, cache: opts.DeviceCache, monitor: opts.Monitor, logs: opts.Logs, onCrash: opts.OnCrash, logger: opts.Logger, monitorTimeout: monitorTimeout, now: now, sleep: sleep, startMu: make(map[int64]*startLock), logWriters: make(map[int64]logWriterPair), runningVersions: make(map[int64]string), gate: newShutdownGate(), crashes: newCrashTracker()}
 }
 
 // Start, Stop, Kill and Restart run to completion even when the caller goes
@@ -321,7 +326,7 @@ func (s *LifecycleService) PersistSupervisorExit(snapshot supervisor.ProcessSnap
 	}
 	id := snapshot.InstanceID
 	if delay, attempt, ok := s.crashes.crashed(id, pid, s.now(), func() { s.restartAfterCrash(id) }); ok || attempt > 0 {
-		s.logRestartPlan(id, delay, attempt, ok)
+		s.announceRestartPlan(id, delay, attempt, ok)
 	}
 }
 
@@ -338,8 +343,8 @@ func (s *LifecycleService) lastErrorOutput(id int64) string {
 	line := ""
 	for i := len(entries) - 1; i >= 0; i-- {
 		candidate := strings.TrimSpace(entries[i].Line)
-		if candidate == "" {
-			continue
+		if !strings.ContainsFunc(candidate, isLetterOrDigit) {
+			continue // empty, or a border of GOWA's startup banner
 		}
 		if line == "" {
 			line = candidate
@@ -358,6 +363,8 @@ func (s *LifecycleService) lastErrorOutput(id int64) string {
 	}
 	return line
 }
+
+func isLetterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 func safeSupervisorExitMessage(message string) string {
 	message = strings.TrimSpace(message)

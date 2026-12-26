@@ -79,6 +79,9 @@ curl -X POST http://localhost:3000/api/instances \
 | PUT | `/api/system/analytics/settings` | Save resource analytics settings (superadmin only, same body as above). Takes effect at once. |
 | GET | `/api/system/maintenance/settings` | Scheduled job settings: `autoUpdateEnabled`, `mediaCleanupEnabled`, `mediaRetentionDays` (0–365; `0` removes files at every cleanup run). |
 | PUT | `/api/system/maintenance/settings` | Save scheduled job settings (superadmin only, same body as above). `auto-update/check` keeps working when automatic updates are off. |
+| GET | `/api/system/notifications/settings` | Notification settings (superadmin only). The bot token and webhook URL are only shown as a hint. See [NOTIFICATIONS.md](NOTIFICATIONS.md). |
+| PUT | `/api/system/notifications/settings` | Save them: `{ "telegram": { "enabled", "chatId", "botToken" }, "webhook": { "enabled", "url" }, "events": { "crash", "down", "logout", "recovery" } }`. Leave out `botToken` or `url` to keep the saved one; an empty string removes it. |
+| POST | `/api/system/notifications/test` | Send a test message over every enabled channel. Returns the result per channel. |
 
 ## Account (session or Basic only, not API keys)
 
