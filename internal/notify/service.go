@@ -174,13 +174,12 @@ func (s *Service) Stop() {
 func (s *Service) check(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	items, err := s.repo.List(ctx)
+	items, err := s.checkRecovery(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.Warn("notifications: failed to list instances", "error", err)
 		}
 		return
 	}
-	s.checkRecovery(ctx, items)
 	s.checkDevices(ctx, items)
 }

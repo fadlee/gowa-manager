@@ -75,16 +75,22 @@ func (s *Service) InstanceCrashed(id int64, restarting bool) {
 }
 
 // checkRecovery closes the incidents of instances that run stably again or
-// were stopped.
-func (s *Service) checkRecovery(ctx context.Context, items []instances.Instance) {
+// were stopped. It returns the instances.
+func (s *Service) checkRecovery(ctx context.Context) ([]instances.Instance, error) {
 	settings := s.current()
+
+	// Read under the lock: an older list could close an incident that was
+	// opened after it was read.
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	items, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
 	byID := make(map[int64]instances.Instance, len(items))
 	for _, item := range items {
 		byID[item.ID] = item
 	}
-
-	s.watchMu.Lock()
-	defer s.watchMu.Unlock()
 	for id, inc := range s.incidents {
 		item, exists := byID[id]
 		if !exists {
@@ -116,6 +122,7 @@ func (s *Service) checkRecovery(ctx context.Context, items []instances.Instance)
 			s.enqueue(settings, Message{Event: "instance.recovered", Instance: ref(item), Text: fmt.Sprintf("✅ Instance %q has been running for 10 minutes without a crash.", item.Name)})
 		}
 	}
+	return items, nil
 }
 
 func ref(item instances.Instance) *InstanceRef {

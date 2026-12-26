@@ -26,12 +26,18 @@ type fakeInstances struct {
 	devices []map[string]any
 	err     error
 	pid     int
+	onList  func() // runs once, after the list was read
 }
 
 func (f *fakeInstances) List(context.Context) ([]instances.Instance, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]instances.Instance(nil), f.items...), nil
+	items, onList := append([]instances.Instance(nil), f.items...), f.onList
+	f.onList = nil
+	f.mu.Unlock()
+	if onList != nil {
+		onList()
+	}
+	return items, nil
 }
 
 func (f *fakeInstances) FindByID(_ context.Context, id int64) (instances.Instance, error) {
@@ -178,6 +184,35 @@ func TestCrashMessages(t *testing.T) {
 	f.expect(t, "instance.down")
 }
 
+// A crash while the check runs must stay open, although the check read the
+// instance as stopped.
+func TestCheckKeepsNewerIncident(t *testing.T) {
+	f := newFixture(t)
+	f.enableWebhook(t, "http://localhost/hook")
+	f.InstanceCrashed(1, true)
+	f.expect(t, "instance.crashed")
+	f.fake.items[0].Status = "stopped"
+	f.now = f.now.Add(2 * time.Hour)
+
+	done := make(chan struct{})
+	f.fake.onList = func() {
+		go func() {
+			defer close(done)
+			f.InstanceCrashed(1, true)
+		}()
+		// With the list read outside the lock, the crash gets in first.
+		time.Sleep(50 * time.Millisecond)
+	}
+	f.check(context.Background())
+	<-done
+	f.watchMu.Lock()
+	open := f.incidents[1].open
+	f.watchMu.Unlock()
+	if !open {
+		t.Fatal("the check closed a newer incident")
+	}
+}
+
 func record(id, jid, state string) map[string]any {
 	return map[string]any{"id": id, "jid": jid, "state": state, "display_name": "Shop"}
 }
@@ -209,8 +244,14 @@ func TestDeviceMessages(t *testing.T) {
 	f.expect(t, "device.connected")
 
 	// The account is kept, so only the connection is gone.
-	see(4, record("d1", jid, "disconnected"))
+	see(8, record("d1", jid, "disconnected"))
 	f.expect(t, "device.disconnected")
+	// It is logged out later: now it must be linked again.
+	see(2, record("d1", "", "disconnected"))
+	f.expect(t)
+	f.reload(t)
+	see(8, record("d1", "", "disconnected"))
+	f.expect(t, "device.logged_out")
 	see(1, record("d1", jid, "logged_in"))
 	f.expect(t, "device.connected")
 
@@ -315,7 +356,7 @@ func TestSettingsKeepAndHideSecrets(t *testing.T) {
 
 func TestDeliveryRetriesAndHidesSecrets(t *testing.T) {
 	var mu sync.Mutex
-	answers := []int{500, 429, 200}
+	answers, location := []int{500, 429, 200}, "/elsewhere"
 	var bodies []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -327,7 +368,7 @@ func TestDeliveryRetriesAndHidesSecrets(t *testing.T) {
 			code, answers = answers[0], answers[1:]
 		}
 		if code == 302 {
-			w.Header().Set("Location", "/elsewhere")
+			w.Header().Set("Location", location)
 		}
 		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"ok":false,"description":"Bad Request: chat not found"}`))
@@ -373,6 +414,15 @@ func TestDeliveryRetriesAndHidesSecrets(t *testing.T) {
 	f.deliverOne(ctx, channelWebhook, message)
 	if last := f.View().LastDelivery[channelWebhook]; len(received()) != 1 || last.OK || !strings.Contains(last.Error, "redirects") {
 		t.Fatalf("requests = %q, last delivery = %+v", received(), last)
+	}
+	// Go rejects this address with an error that includes it.
+	mu.Lock()
+	location = "https://hooks.example.com/SECRET/%zz"
+	mu.Unlock()
+	reset(302, 302, 302, 302)
+	f.deliverOne(ctx, channelWebhook, message)
+	if last := f.View().LastDelivery[channelWebhook]; last.Error != "the server sent no valid answer" {
+		t.Fatalf("last delivery = %+v", last)
 	}
 	reset()
 	results, err := f.Test(ctx)

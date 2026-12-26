@@ -249,19 +249,19 @@ function NotificationSettingsCard() {
     queryKey: NOTIFICATION_SETTINGS_KEY,
     queryFn: () => apiClient.getNotificationSettings(),
   })
-  const [form, setForm] = useState<NotificationSettingsUpdate | null>(null)
-
-  // Only the first load fills the form: a refetch for the last delivery must
-  // not undo edits.
-  useEffect(() => {
-    if (data) setForm(current => current ?? toNotificationForm(data))
-  }, [data])
+  // Null while nothing is edited, so that refetched settings show up in the
+  // form without undoing edits.
+  const [edited, setEdited] = useState<NotificationSettingsUpdate | null>(null)
+  const saved = data ? toNotificationForm(data) : null
+  const form = edited ?? saved
+  const isSaved = (settings: NotificationSettingsUpdate | null) => JSON.stringify(settings) === JSON.stringify(saved)
+  const setForm = (settings: NotificationSettingsUpdate) => setEdited(isSaved(settings) ? null : settings)
 
   const save = useMutation({
     mutationFn: (settings: NotificationSettingsUpdate) => apiClient.updateNotificationSettings(settings),
     onSuccess: saved => {
       queryClient.setQueryData(NOTIFICATION_SETTINGS_KEY, saved)
-      setForm(toNotificationForm(saved))
+      setEdited(null)
       toast({ title: 'Settings saved', description: 'Notifications use the new settings now.', variant: 'success' })
     },
     onError: (error: Error) => toast({ title: 'Failed to save settings', description: error.message, variant: 'error' }),
@@ -279,7 +279,7 @@ function NotificationSettingsCard() {
   })
 
   const busy = save.isPending || test.isPending
-  const dirty = !!form && !!data && JSON.stringify(form) !== JSON.stringify(toNotificationForm(data))
+  const dirty = !isSaved(form)
   const canTest = !!data && (data.telegram.enabled || data.webhook.enabled) && !dirty
 
   return (
@@ -343,7 +343,7 @@ function NotificationSettingsCard() {
 
               <div className="flex flex-wrap gap-2">
                 <Button type="submit" disabled={!dirty || busy}>{save.isPending ? 'Saving…' : 'Save'}</Button>
-                {dirty && <Button type="button" variant="outline" onClick={() => setForm(toNotificationForm(data))}>Reset</Button>}
+                {dirty && <Button type="button" variant="outline" onClick={() => setEdited(null)}>Reset</Button>}
                 <Button type="button" variant="outline" disabled={!canTest || busy} onClick={() => test.mutate()}>{test.isPending ? 'Sending…' : 'Send test message'}</Button>
               </div>
               {(Object.keys(CHANNEL_NAMES) as NotificationChannel[]).map(channel => {

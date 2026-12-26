@@ -3,13 +3,15 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/url"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -201,15 +203,7 @@ func (s *Service) send(ctx context.Context, channel string, settings Settings, m
 	req.Header.Set("User-Agent", "gowa-manager")
 	resp, err := s.client.Do(req)
 	if err != nil {
-		// A url.Error includes the whole URL.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return errors.New("no answer in time")
-		}
-		return err
+		return transportError(err)
 	}
 	defer resp.Body.Close()
 	answer, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -225,4 +219,28 @@ func (s *Service) send(ctx context.Context, channel string, settings Settings, m
 		status.detail = telegram.Description
 	}
 	return status
+}
+
+// transportError describes why there was no answer. The text of err is not
+// used: it can include the URL, or a secret address the server redirects to.
+func transportError(err error) error {
+	var (
+		timeout     net.Error
+		dns         *net.DNSError
+		certificate *tls.CertificateVerificationError
+		errno       syscall.Errno
+	)
+	switch {
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return errors.New("no answer in time")
+	case errors.As(err, &dns):
+		return errors.New("the host name could not be found")
+	case errors.As(err, &certificate):
+		return errors.New("the server's TLS certificate is not valid")
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return errors.New("the server does not use HTTPS")
+	case errors.As(err, &errno):
+		return fmt.Errorf("the connection failed: %s", errno.Error())
+	}
+	return errors.New("the server sent no valid answer")
 }

@@ -548,9 +548,23 @@ test.describe('Go backend E2E', () => {
       await expect(form.getByText('Webhook: last message sent')).toBeVisible();
       expect(received.map((m) => m.event)).toEqual(['test']);
 
+      // A change made elsewhere shows up in a form without edits.
+      const recovery = form.getByRole('switch').last();
+      const status = await page.evaluate(async () => {
+        const url = '/api/system/notifications/settings';
+        const { telegram, webhook, events } = await (await fetch(url)).json();
+        const body = { telegram: { enabled: telegram.enabled, chatId: telegram.chatId }, webhook: { enabled: webhook.enabled }, events: { ...events, recovery: false } };
+        return (await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status;
+      });
+      expect(status).toBe(200);
+      await form.getByRole('button', { name: 'Send test message' }).click();
+      await expect(recovery).not.toBeChecked();
+      await expect(form.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(received.splice(1).map((m) => m.event)).toEqual(['test']);
+
       await client.startInstance(instance.id);
-      const status = await waitForInstanceStatus(client, instance.id, 'running', 20_000);
-      process.kill(status.pid!, 'SIGKILL');
+      const running = await waitForInstanceStatus(client, instance.id, 'running', 20_000);
+      process.kill(running.pid!, 'SIGKILL');
       await expect.poll(() => received.length, { timeout: 10_000 }).toBe(2);
       expect(received[1]).toMatchObject({ event: 'instance.crashed', instance: { name: 'crash-notice' } });
 

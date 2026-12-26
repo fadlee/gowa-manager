@@ -24,7 +24,10 @@ type device struct {
 	ID    string `json:"id"`
 	Phone string `json:"phone,omitempty"`
 	Name  string `json:"name,omitempty"`
-	Lost  bool   `json:"lost,omitempty"` // reported as logged out
+	// What was reported: Lost for any loss, LoggedOut if it must be linked
+	// again.
+	Lost      bool `json:"lost,omitempty"`
+	LoggedOut bool `json:"loggedOut,omitempty"`
 
 	misses int
 }
@@ -134,17 +137,21 @@ func (s *Service) compareDevices(settings Settings, item instances.Instance, rec
 		}
 	}
 	for _, d := range known {
-		if linked[d] || d.Lost {
+		if linked[d] || d.LoggedOut {
+			continue
+		}
+		stillPaired := false
+		for _, other := range paired {
+			stillPaired = stillPaired || d.same(other)
+		}
+		if d.Lost && stillPaired {
+			d.misses = 0 // still only disconnected
 			continue
 		}
 		if d.misses++; d.misses < lostAfter {
 			continue
 		}
-		d.Lost, changed = true, true
-		stillPaired := false
-		for _, other := range paired {
-			stillPaired = stillPaired || d.same(other)
-		}
+		d.Lost, d.LoggedOut, d.misses, changed = true, !stillPaired, 0, true
 		if stillPaired {
 			disconnected = append(disconnected, d.ref())
 		} else {
