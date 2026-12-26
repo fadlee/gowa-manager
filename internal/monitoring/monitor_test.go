@@ -166,3 +166,92 @@ func TestMonitorCPUUsesDeltaBetweenSamples(t *testing.T) {
 		t.Fatalf("reused pid cpu = %v, want lifetime average 7", res.CPUPercent)
 	}
 }
+
+// slowDisk is a sampler whose directory walks wait for a value to be sent.
+type slowDisk struct {
+	fakeSampler
+	walks    chan struct{}
+	results  chan float64
+	canceled chan struct{}
+}
+
+func (s *slowDisk) DiskUsageMB(ctx context.Context, _ string) (float64, error) {
+	s.walks <- struct{}{}
+	select {
+	case v := <-s.results:
+		return v, nil
+	case <-ctx.Done():
+		s.canceled <- struct{}{}
+		return 0, ctx.Err()
+	}
+}
+
+func TestMonitorMeasuresLargeDirectoriesInTheBackground(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Unix(10, 0)
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	sampler := &slowDisk{
+		fakeSampler: fakeSampler{processes: map[int]ProcessSample{10: {PID: 10}}},
+		walks:       make(chan struct{}, 10), results: make(chan float64), canceled: make(chan struct{}, 10),
+	}
+	m := New(MonitorOptions{Sampler: sampler, DiskCacheTTL: 5 * time.Second, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
+	poll := func() *float64 {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		res, ok := m.Resources(ctx, 1, 10, "dir")
+		if !ok {
+			t.Fatal("Resources ok = false")
+		}
+		return res.DiskMB
+	}
+	waitFor := func(want float64) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			if got := poll(); got != nil && *got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("disk usage never became %v", want)
+			}
+		}
+	}
+
+	// The walk outlives the requests, and they share it.
+	if poll() != nil || poll() != nil {
+		t.Fatal("disk usage reported before the walk ended")
+	}
+	<-sampler.walks
+	advance(30 * time.Second)
+	sampler.results <- 100
+	waitFor(100)
+
+	// It took 30s, so the next walk starts 300s later, not after 5s.
+	advance(299 * time.Second)
+	poll()
+	if len(sampler.walks) != 0 {
+		t.Fatal("a slow directory was walked again too early")
+	}
+	advance(time.Second)
+	if got := poll(); got == nil || *got != 100 {
+		t.Fatalf("disk usage during a refresh = %v, want the last value", got)
+	}
+	<-sampler.walks
+	sampler.results <- 200
+	waitFor(200)
+
+	// Clear stops a running walk and forgets the value.
+	advance(time.Hour)
+	poll()
+	<-sampler.walks
+	m.Clear(1)
+	select {
+	case <-sampler.canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Clear did not stop the walk")
+	}
+	if got := poll(); got != nil {
+		t.Fatalf("disk usage after Clear = %v, want none", *got)
+	}
+	m.Clear(1)
+}

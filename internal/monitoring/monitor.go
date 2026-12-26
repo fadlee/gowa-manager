@@ -62,8 +62,10 @@ type Monitor struct {
 	now     func() time.Time
 
 	mu    sync.Mutex
-	disks map[int64]diskEntry
+	disks map[int64]*diskEntry
 	cpu   map[int]cpuMark
+
+	diskWalks chan struct{} // limits concurrent directory walks
 }
 
 // cpuMark is the CPU-time baseline of one PID, used to turn cumulative CPU
@@ -82,10 +84,26 @@ const minCPUWindow = time.Second
 // staleCPUMark drops baselines of PIDs that have not been sampled for a while.
 const staleCPUMark = time.Hour
 
+// diskEntry is the last known disk usage of one instance. The directory walk
+// that measures it can take much longer than a status request may wait, so it
+// runs in the background and requests get the last value meanwhile.
 type diskEntry struct {
-	value float64
-	at    time.Time
+	value  float64
+	known  bool
+	nextAt time.Time     // no new walk before this time
+	walk   chan struct{} // closed when the running walk ends; nil when idle
+	cancel context.CancelFunc
 }
+
+const (
+	maxDiskWalks = 4
+	// diskWalkTimeout gives up on a directory that cannot be read through,
+	// such as one on a network drive that went away.
+	diskWalkTimeout = 10 * time.Minute
+	// diskWalkRest is the pause after a walk, as a multiple of the time it
+	// took. It keeps large directories from being walked all the time.
+	diskWalkRest = 10
+)
 
 func New(opts MonitorOptions) *Monitor {
 	sampler := opts.Sampler
@@ -94,15 +112,14 @@ func New(opts MonitorOptions) *Monitor {
 	}
 	ttl := opts.DiskCacheTTL
 	if ttl <= 0 {
-		// Disk usage walks the instance data directory; keep the cache short so
-		// reset/delete changes are reflected quickly without traversing every poll.
+		// Large directories are measured less often; see diskWalkRest.
 		ttl = 5 * time.Second
 	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Monitor{sampler: sampler, history: NewHistory(opts.HistoryLimit), ttl: ttl, now: now, disks: map[int64]diskEntry{}, cpu: map[int]cpuMark{}}
+	return &Monitor{sampler: sampler, history: NewHistory(opts.HistoryLimit), ttl: ttl, now: now, disks: map[int64]*diskEntry{}, cpu: map[int]cpuMark{}, diskWalks: make(chan struct{}, maxDiskWalks)}
 }
 
 func (m *Monitor) Resources(ctx context.Context, instanceID int64, pid int, dataDir string) (Resources, bool) {
@@ -128,6 +145,9 @@ func (m *Monitor) Clear(instanceID int64) {
 	m.history.Clear(instanceID)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if entry := m.disks[instanceID]; entry != nil && entry.cancel != nil {
+		entry.cancel()
+	}
 	delete(m.disks, instanceID)
 }
 
@@ -191,26 +211,74 @@ func (m *Monitor) pruneCPUMarks() {
 	}
 }
 
+// disk returns the last known disk usage of an instance and starts a new walk
+// when that value is due for a refresh. Only while nothing is known yet does
+// it wait for the walk, at most until ctx is done.
 func (m *Monitor) disk(ctx context.Context, instanceID int64, dataDir string) *float64 {
 	if dataDir == "" {
 		return nil
 	}
-	now := m.now()
 	m.mu.Lock()
-	if entry, ok := m.disks[instanceID]; ok && now.Sub(entry.at) < m.ttl {
-		m.mu.Unlock()
-		value := entry.value
+	entry := m.disks[instanceID]
+	if entry == nil {
+		entry = &diskEntry{}
+		m.disks[instanceID] = entry
+	}
+	if entry.walk == nil && !m.now().Before(entry.nextAt) {
+		walkCtx, cancel := context.WithCancel(context.Background())
+		entry.walk, entry.cancel = make(chan struct{}), cancel
+		go m.walkDisk(walkCtx, entry, dataDir)
+	}
+	known, value, walk := entry.known, entry.value, entry.walk
+	m.mu.Unlock()
+	if known {
 		return &value
 	}
-	m.mu.Unlock()
-	value, err := m.sampler.DiskUsageMB(ctx, dataDir)
-	if err != nil {
+	if walk == nil {
 		return nil
 	}
+	select {
+	case <-walk:
+	case <-ctx.Done():
+	}
 	m.mu.Lock()
-	m.disks[instanceID] = diskEntry{value: value, at: now}
-	m.mu.Unlock()
+	defer m.mu.Unlock()
+	if !entry.known {
+		return nil
+	}
+	value = entry.value
 	return &value
+}
+
+// walkDisk measures dataDir and stores the result in entry. After Clear the
+// entry is no longer in use, so a late result changes nothing.
+func (m *Monitor) walkDisk(ctx context.Context, entry *diskEntry, dataDir string) {
+	var value float64
+	var took time.Duration
+	var err error
+	select {
+	case m.diskWalks <- struct{}{}:
+		walkCtx, cancel := context.WithTimeout(ctx, diskWalkTimeout)
+		start := m.now()
+		value, err = m.sampler.DiskUsageMB(walkCtx, dataDir)
+		took = m.now().Sub(start)
+		cancel()
+		<-m.diskWalks
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rest := took * diskWalkRest
+	if err == nil {
+		entry.value, entry.known = value, true
+		rest = max(rest, m.ttl)
+	}
+	entry.nextAt = m.now().Add(rest)
+	entry.cancel()
+	close(entry.walk)
+	entry.walk, entry.cancel = nil, nil
 }
 
 type GopsutilSampler struct{}
@@ -251,6 +319,9 @@ func (GopsutilSampler) DiskUsageMB(ctx context.Context, dir string) (float64, er
 	var total uint64
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil // deleted during the walk
+			}
 			return err
 		}
 		select {
@@ -262,6 +333,9 @@ func (GopsutilSampler) DiskUsageMB(ctx context.Context, dir string) (float64, er
 			return nil
 		}
 		info, err := d.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
