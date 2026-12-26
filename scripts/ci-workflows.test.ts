@@ -42,4 +42,15 @@ describe('CI workflow triggers', () => {
     expect(extractSection(workflow, '  tests:', '  build:')).toContain('uses: ./.github/workflows/go-test.yml')
     expect(extractSection(workflow, '  build:', '    steps:')).toContain('needs: tests')
   })
+
+  test('release notes come from the tag, not from the commit', async () => {
+    const workflow = await readFile('.github/workflows/release.yml', 'utf8')
+    const step = extractSection(workflow, '- name: Get tag message', '- name: Detect prerelease')
+
+    const fetchTag = step.indexOf('git fetch --force origin "refs/tags/')
+    expect(fetchTag).toBeGreaterThan(-1)
+    expect(fetchTag).toBeLessThan(step.indexOf('git tag -l'))
+    // Notes may contain a line "EOF", so the output needs another delimiter.
+    expect(step).toContain('message<<$DELIMITER')
+  })
 })

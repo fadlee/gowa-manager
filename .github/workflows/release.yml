@@ -77,12 +77,17 @@ jobs:
       if: startsWith(github.ref, 'refs/tags/')
       id: tag_message
       run: |
+        # actions/checkout points the tag at the commit, which loses the
+        # annotation, so fetch the tag itself again.
+        git fetch --force origin "refs/tags/${{ github.ref_name }}:refs/tags/${{ github.ref_name }}"
         # Get the annotated tag message (excludes the tag name line)
         TAG_MESSAGE=$(git tag -l --format='%(contents)' ${{ github.ref_name }})
-        # Handle multi-line message for GitHub Actions
-        echo "message<<EOF" >> $GITHUB_OUTPUT
+        # Handle multi-line message for GitHub Actions. The delimiter must not
+        # be a line of the notes, which may well contain a shell "EOF".
+        DELIMITER="end-of-notes-${{ github.run_id }}"
+        echo "message<<$DELIMITER" >> $GITHUB_OUTPUT
         echo "$TAG_MESSAGE" >> $GITHUB_OUTPUT
-        echo "EOF" >> $GITHUB_OUTPUT
+        echo "$DELIMITER" >> $GITHUB_OUTPUT
 
     - name: Detect prerelease
       if: startsWith(github.ref, 'refs/tags/')
