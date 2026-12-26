@@ -50,5 +50,7 @@ describe('CI workflow triggers', () => {
     const fetchTag = step.indexOf('git fetch --force origin "refs/tags/')
     expect(fetchTag).toBeGreaterThan(-1)
     expect(fetchTag).toBeLessThan(step.indexOf('git tag -l'))
+    // Notes may contain a line "EOF", so the output needs another delimiter.
+    expect(step).toContain('message<<$DELIMITER')
   })
 })
