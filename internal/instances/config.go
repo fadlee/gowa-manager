@@ -15,6 +15,7 @@ type BasicAuthPair struct {
 }
 
 type CLIFlags struct {
+	// Passed as an environment variable, see ParseEnvironmentVars.
 	AccountValidation *bool           `json:"accountValidation,omitempty"`
 	BasicAuth         []BasicAuthPair `json:"basicAuth,omitempty"`
 	OS                string          `json:"os,omitempty"`
@@ -50,12 +51,10 @@ func ParseConfig(configString string) InstanceConfig {
 }
 
 func DefaultConfig() InstanceConfig {
-	accountValidation := true
 	config := InstanceConfig{
 		Args: []string{"rest", "--port=PORT"},
 		Flags: CLIFlags{
-			AccountValidation: &accountValidation,
-			OS:                "GowaManager",
+			OS: "GowaManager",
 		},
 		Raw: map[string]json.RawMessage{},
 	}
@@ -66,9 +65,6 @@ func DefaultConfig() InstanceConfig {
 
 func FlagsToArgs(flags CLIFlags) []string {
 	args := []string{}
-	if flags.AccountValidation != nil {
-		args = append(args, "--account-validation="+strconv.FormatBool(*flags.AccountValidation))
-	}
 	for _, auth := range flags.BasicAuth {
 		args = append(args, "--basic-auth="+auth.Username+":"+auth.Password)
 	}
@@ -167,6 +163,11 @@ func ParseEnvironmentVars(config InstanceConfig, port int, base map[string]strin
 		mergeEnvValue(env, config.Env)
 	} else if config.EnvVars != nil {
 		mergeEnvValue(env, config.EnvVars)
+	}
+	// GOWA v10.6.0 removed --account-validation and does not start with an
+	// unknown flag. Older versions also read this variable; newer ones ignore it.
+	if config.Flags.AccountValidation != nil {
+		env["WHATSAPP_ACCOUNT_VALIDATION"] = strconv.FormatBool(*config.Flags.AccountValidation)
 	}
 	return env
 }

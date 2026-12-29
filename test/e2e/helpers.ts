@@ -340,7 +340,7 @@ export async function seedInstance(
 ): Promise<Instance> {
   const defaultConfig = {
     args: ['rest', '--port=PORT'],
-    flags: { accountValidation: true, os: 'GowaManager' },
+    flags: { os: 'GowaManager' },
   };
   const instance = await client.createInstance({
     name: options.name ?? `e2e-${Date.now()}`,

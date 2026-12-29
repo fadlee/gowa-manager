@@ -5,7 +5,7 @@ describe('buildCreateInstanceConfig', () => {
   test('default config has no Basic Auth', () => {
     expect(buildCreateInstanceConfig()).toEqual({
       args: ['rest', '--port=PORT'],
-      flags: { accountValidation: true, os: 'GowaManager' },
+      flags: { os: 'GowaManager' },
     })
     expect(buildCreateInstanceConfig(null).flags).not.toHaveProperty('basicAuth')
   })
