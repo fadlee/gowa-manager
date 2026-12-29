@@ -36,8 +36,8 @@ func TestConfigDefaultConfig(t *testing.T) {
 	if !reflect.DeepEqual(got.Args, []string{"rest", "--port=PORT"}) {
 		t.Fatalf("DefaultConfig Args = %#v", got.Args)
 	}
-	if got.Flags.AccountValidation == nil || *got.Flags.AccountValidation != true {
-		t.Fatalf("DefaultConfig accountValidation = %#v, want true", got.Flags.AccountValidation)
+	if got.Flags.AccountValidation != nil {
+		t.Fatalf("DefaultConfig accountValidation = %v, want unset", *got.Flags.AccountValidation)
 	}
 	if got.Flags.OS != "GowaManager" {
 		t.Fatalf("DefaultConfig os = %q, want GowaManager", got.Flags.OS)
@@ -68,7 +68,6 @@ func TestConfigFlagsToArgs(t *testing.T) {
 	})
 
 	want := []string{
-		"--account-validation=false",
 		"--basic-auth=admin:secret",
 		"--basic-auth=api:key:with:colon",
 		"--os=Chrome",
@@ -210,12 +209,12 @@ func TestConfigNormalizeUpdateConfigFallbacks(t *testing.T) {
 func TestConfigBuildCreateConfig(t *testing.T) {
 	assertJSONEqual(t,
 		BuildCreateConfig(ptrString(`{"flags":{"basePath":"/wrong","os":"Chrome","unknownFlag":{"nested":true}},"custom":{"keep":true}}`), "CREATE01"),
-		`{"args":["rest","--port=PORT"],"flags":{"accountValidation":true,"os":"Chrome","basePath":"/app/CREATE01","unknownFlag":{"nested":true}},"custom":{"keep":true}}`,
+		`{"args":["rest","--port=PORT"],"flags":{"os":"Chrome","basePath":"/app/CREATE01","unknownFlag":{"nested":true}},"custom":{"keep":true}}`,
 	)
 
 	assertJSONEqual(t,
 		BuildCreateConfig(ptrString(`{bad-json`), "CREATE02"),
-		`{"args":["rest","--port=PORT"],"flags":{"accountValidation":true,"os":"GowaManager","basePath":"/app/CREATE02"}}`,
+		`{"args":["rest","--port=PORT"],"flags":{"os":"GowaManager","basePath":"/app/CREATE02"}}`,
 	)
 }
 
@@ -327,6 +326,26 @@ func TestConfigProcessArgsKeepsPORTInValues(t *testing.T) {
 	want := []string{"rest", "--port=8001", "--webhook=http://localhost:8001/REPORT", "--basic-auth=admin:SUPPORT PORT", "--webhook=https://example.com/PORT"}
 	if got := ProcessArgs(config, 8001); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ProcessArgs = %#v, want %#v", got, want)
+	}
+}
+
+// GOWA v10.6.0 and newer exit on --account-validation, which every config
+// stored by earlier manager versions has.
+func TestConfigAccountValidationIsPassedAsEnvironment(t *testing.T) {
+	const name = "WHATSAPP_ACCOUNT_VALIDATION"
+	for stored, want := range map[string]string{
+		`{"args":["rest"],"flags":{"accountValidation":true}}`:                                               "true",
+		`{"args":["rest"],"flags":{"accountValidation":false},"env":{"WHATSAPP_ACCOUNT_VALIDATION":"true"}}`: "false",
+		`{"args":["rest"],"env":{"WHATSAPP_ACCOUNT_VALIDATION":"false"}}`:                                    "false",
+		`{"args":["rest"]}`: "",
+	} {
+		config := ParseConfig(stored)
+		if got := ProcessArgs(config, 8001); !reflect.DeepEqual(got, []string{"rest"}) {
+			t.Errorf("ProcessArgs(%s) = %#v, want only rest", stored, got)
+		}
+		if got := ParseEnvironmentVars(config, 8001, nil)[name]; got != want {
+			t.Errorf("%s for %s = %q, want %q", name, stored, got, want)
+		}
 	}
 }
 

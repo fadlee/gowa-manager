@@ -3,15 +3,18 @@ import { AlertTriangle, Check } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
 // Event names accepted by GOWA's --webhook-events. An empty selection means
-// GOWA forwards every event, so "All events" is stored as no selection.
+// GOWA forwards every event except device.qr, so "All events" is stored as no selection.
 const EVENT_GROUPS: { label: string; hint: string; events: string[] }[] = [
   { label: 'Message', hint: 'Incoming messages, reactions, edits, deletes and receipts', events: ['message', 'message.reaction', 'message.revoked', 'message.edited', 'message.deleted', 'message.ack'] },
   { label: 'Presence', hint: 'Typing and online status', events: ['chat_presence', 'presence'] },
   { label: 'Group', hint: 'Members, group info, joined groups', events: ['group.participants', 'group.info', 'group.joined'] },
   { label: 'Label', hint: 'WhatsApp Business labels', events: ['label.edit', 'label.association'] },
+  { label: 'Chat', hint: 'Chats archived or unarchived (GOWA v10.11+)', events: ['chat.archive'] },
   { label: 'Newsletter', hint: 'Channels you follow', events: ['newsletter.joined', 'newsletter.left', 'newsletter.message', 'newsletter.mute'] },
   { label: 'Call', hint: 'Incoming and ended calls', events: ['call.offer', 'call.accept', 'call.reject', 'call.terminate'] },
   { label: 'Device', hint: 'Pairing, connection and ban status', events: ['device.paired', 'device.connected', 'device.disconnected', 'device.logged_out', 'device.temporary_ban', 'device.reachout_timelock'] },
+  // On its own, so that "All" under Device does not select it: it has the live login code.
+  { label: 'Login QR', hint: 'Live login codes (GOWA v10.10+)', events: ['device.qr'] },
 ]
 
 const KNOWN_EVENTS = new Set(EVENT_GROUPS.flatMap((group) => group.events))
@@ -60,6 +63,7 @@ export function WebhookEventsPicker({ value, onChange, hasActiveWebhook }: Webho
           <label className="text-sm font-medium text-gray-700 dark:text-gray-300">Webhook events</label>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Which events GOWA sends to every webhook URL above. Needs a GOWA version with <code className="font-mono">--webhook-events</code>.
+            {' '}<code className="font-mono">device.qr</code> (GOWA v10.10+) is only sent when selected.
           </p>
         </div>
         <div className="inline-flex shrink-0 rounded-md bg-gray-200 p-0.5 text-xs font-medium dark:bg-gray-800" role="group" aria-label="Webhook event filter">
@@ -95,7 +99,7 @@ export function WebhookEventsPicker({ value, onChange, hasActiveWebhook }: Webho
             {selected.length === 0 ? (
               <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
                 <AlertTriangle className="h-3.5 w-3.5" />
-                Pick at least one event. With none picked, GOWA sends all events.
+                Pick at least one event. With none picked, GOWA sends all events except device.qr.
               </span>
             ) : (
               <span className="text-gray-600 dark:text-gray-300">
@@ -112,6 +116,13 @@ export function WebhookEventsPicker({ value, onChange, hasActiveWebhook }: Webho
               </button>
             )}
           </div>
+
+          {selected.includes('device.qr') && (
+            <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+              <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+              <span><code className="font-mono">device.qr</code> contains the live login code. Anyone who gets it can link their own WhatsApp account to this device. It goes to every active webhook URL above, so select it only if you trust them all.</span>
+            </p>
+          )}
 
           <div className="grid gap-2 md:grid-cols-2">
             {groups.map((group) => {

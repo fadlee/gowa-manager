@@ -18,7 +18,7 @@ interface SettingsSectionProps {
   onDeleted: () => void
 }
 
-const DEFAULT_FLAGS: CliFlags = { accountValidation: true, os: 'GowaManager' }
+const DEFAULT_FLAGS: CliFlags = { os: 'GowaManager' }
 
 function flagsOf(config: string): CliFlags {
   try {

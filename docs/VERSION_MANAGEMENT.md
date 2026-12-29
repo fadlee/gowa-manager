@@ -187,7 +187,7 @@ Content-Type: application/json
 {
   "name": "my-instance",
   "gowa_version": "v7.5.1",
-  "config": "{\"args\":[\"rest\",\"--port=PORT\"],\"flags\":{\"accountValidation\":true}}"
+  "config": "{\"args\":[\"rest\",\"--port=PORT\"],\"flags\":{\"os\":\"GowaManager\"}}"
 }
 ```
 

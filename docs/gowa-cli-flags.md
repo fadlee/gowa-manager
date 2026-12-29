@@ -12,10 +12,9 @@ gowa rest [flags]
 ### Required Flags (Configurable via UI)
 
 #### Account Validation
-- **Flag**: `--account-validation <true/false>`
+- **Config key**: `accountValidation`, passed as the environment variable `WHATSAPP_ACCOUNT_VALIDATION`
 - **Default**: `true`
-- **Description**: Enable or disable account validation
-- **Example**: `--account-validation=true`
+- **Description**: Enable or disable account validation. GOWA v10.6.0 removed this setting and its `--account-validation` flag: newer versions ignore the variable, but do not start with the flag, so do not add it to `args`.
 - **UI**: Toggle switch
 
 #### Basic Authentication
@@ -74,8 +73,8 @@ gowa rest [flags]
 
 #### Webhook Events
 - **Flag**: `--webhook-events <string>`
-- **Default**: empty (all events are forwarded)
-- **Description**: Comma-separated whitelist of events forwarded to webhooks (config key: `webhookEvents`, a string array). Requires a GOWA version that supports the flag.
+- **Default**: empty (all events are forwarded, except `device.qr`)
+- **Description**: Comma-separated whitelist of events forwarded to webhooks (config key: `webhookEvents`, a string array). Requires a GOWA version that supports the flag. `device.qr` (v10.10+) contains the live login code and is only sent when listed; `chat.archive` needs v10.11+.
 - **Example**: `--webhook-events="message,message.ack,group.participants"`
 - **UI**: "All events / Only selected" toggle under Webhooks; "Only selected" shows events as chips grouped by category, with per-group All/None
 
@@ -132,7 +131,6 @@ The GowaManager provides an intuitive web interface for configuring these flags:
 {
   "args": ["rest", "--port=PORT"],
   "flags": {
-    "accountValidation": true,
     "os": "GowaManager",
     "debug": false
   }
@@ -144,7 +142,6 @@ The GowaManager provides an intuitive web interface for configuring these flags:
 {
   "args": ["rest", "--port=PORT"],
   "flags": {
-    "accountValidation": true,
     "os": "ProductionServer",
     "basicAuth": [
       {"username": "admin", "password": "secure123"},
@@ -181,13 +178,12 @@ Based on the configuration above, the system automatically generates the appropr
 
 ### Basic Setup Command
 ```bash
-gowa rest --port=3000 --account-validation=true --os=GowaManager
+gowa rest --port=3000 --os=GowaManager
 ```
 
 ### Production Setup Command
 ```bash
 gowa rest --port=3000 \
-  --account-validation=true \
   --os=ProductionServer \
   --basic-auth=admin:secure123 \
   --basic-auth=api:api-key-456 \
@@ -200,8 +196,7 @@ gowa rest --port=3000 \
 
 ### Development Setup Command
 ```bash
-gowa rest --port=3000 \
-  --account-validation=false \
+WHATSAPP_ACCOUNT_VALIDATION=false gowa rest --port=3000 \
   --os=DevEnvironment \
   --debug=true \
   --autoreply="This is a development bot - messages may not be processed" \

@@ -41,7 +41,7 @@ export function SystemSection({ flags, updateFlag }: SystemSectionProps) {
       <div className="flex items-start justify-between gap-4">
         <div className="space-y-0.5">
           <label htmlFor="account-validation" className="text-sm font-medium text-gray-700 dark:text-gray-300">Account validation</label>
-          <p className="text-xs text-gray-500 dark:text-gray-400">Check that phone numbers are on WhatsApp before sending to them.</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400">Check that phone numbers are on WhatsApp before sending to them. GOWA v10.6 and newer ignore this setting.</p>
         </div>
         <Switch
           id="account-validation"

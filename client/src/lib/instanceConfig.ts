@@ -6,7 +6,6 @@ export function buildCreateInstanceConfig(basicAuth?: BasicAuthPair | null): Ins
   return {
     args: ['rest', '--port=PORT'],
     flags: {
-      accountValidation: true,
       os: 'GowaManager',
       ...(basicAuth ? { basicAuth: [basicAuth] } : {}),
     },
