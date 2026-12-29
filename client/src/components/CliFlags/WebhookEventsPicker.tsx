@@ -120,7 +120,7 @@ export function WebhookEventsPicker({ value, onChange, hasActiveWebhook }: Webho
           {selected.includes('device.qr') && (
             <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
               <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
-              <span><code className="font-mono">device.qr</code> contains the live login code. Anyone who gets it can link their own WhatsApp account to this device. It goes to every webhook URL above, so select it only if you trust them all.</span>
+              <span><code className="font-mono">device.qr</code> contains the live login code. Anyone who gets it can link their own WhatsApp account to this device. It goes to every active webhook URL above, so select it only if you trust them all.</span>
             </p>
           )}
 
